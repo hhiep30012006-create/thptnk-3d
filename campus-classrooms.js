@@ -1,3 +1,4 @@
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import { OBB } from 'three/addons/math/OBB.js';
 
@@ -557,4 +558,545 @@ export function createClassroomSystems({ walker, getPlayer, getRoom, post, floor
     get blocked() { return Boolean(seating || pending); },
     get pose() { return pose; }
   };
+}
+
+function named(campus, name) {
+  return campus.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name));
+}
+
+function clipAt(polygon, axis, limit, keepLow) {
+  const result = [];
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    const insideA = keepLow ? a[axis] <= limit : a[axis] >= limit;
+    const insideB = keepLow ? b[axis] <= limit : b[axis] >= limit;
+    if (insideA) result.push(a);
+    if (insideA !== insideB) {
+      const fraction = (limit - a[axis]) / (b[axis] - a[axis]);
+      result.push(a.map((value, k) => value + (b[k] - value) * fraction));
+    }
+  }
+  return result;
+}
+
+function cutOpening(rail, planes) {
+  const original = rail.geometry;
+  const attributes = Object.entries(original.attributes);
+  const ordered = [
+    ['position', original.attributes.position],
+    ...attributes.filter(([name]) => name !== 'position')
+  ];
+  const values = ordered.map(() => []);
+  const count = original.index?.count ?? ordered[0][1].count;
+  const read = index => ordered.flatMap(([, attribute]) =>
+    Array.from({ length: attribute.itemSize }, (_, k) => attribute.getComponent(index, k))
+  );
+  function append(polygon) {
+    for (let i = 1; i + 1 < polygon.length; i++) {
+      for (const vertex of [polygon[0], polygon[i], polygon[i + 1]]) {
+        let offset = 0;
+        for (const [k, [, attribute]] of ordered.entries()) {
+          values[k].push(...vertex.slice(offset, offset + attribute.itemSize));
+          offset += attribute.itemSize;
+        }
+      }
+    }
+  }
+  for (let i = 0; i + 2 < count; i += 3) {
+    let remaining = [i, i + 1, i + 2].map(index => read(original.index ? original.index.getX(index) : index));
+    for (const [axis, limit, low] of planes) {
+      if (!remaining.length) break;
+      append(clipAt(remaining, axis, limit, !low));
+      remaining = clipAt(remaining, axis, limit, low);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  for (const [i, [name, attribute]] of ordered.entries()) {
+    geometry.setAttribute(name, new THREE.Float32BufferAttribute(values[i], attribute.itemSize));
+  }
+  rail.geometry = geometry;
+}
+
+function meshWithMaterial(group, pattern) {
+  let mesh;
+  group.traverse(object => {
+    if (!mesh && object.isMesh && pattern.test(object.material?.name ?? '')) mesh = object;
+  });
+  return mesh;
+}
+
+function moveAcrossFacade(object, reference, offset) {
+  const start = reference.localToWorld(new THREE.Vector3());
+  const end = reference.localToWorld(new THREE.Vector3(offset, 0, 0));
+  object.position.add(object.parent.worldToLocal(end).sub(object.parent.worldToLocal(start)));
+  object.userData.classroomPlanEdited = true;
+}
+
+function shiftPlanMesh(mesh, strips) {
+  const original = mesh.geometry;
+  const attributes = [
+    ['position', original.attributes.position],
+    ...Object.entries(original.attributes).filter(([name]) => name !== 'position')
+  ];
+  const values = attributes.map(() => []);
+  const count = original.index?.count ?? original.attributes.position.count;
+  function read(index) {
+    return attributes.flatMap(([, attribute]) =>
+      Array.from({ length: attribute.itemSize }, (_, k) => attribute.getComponent(index, k))
+    );
+  }
+  function write(polygon, shift) {
+    for (let i = 1; i + 1 < polygon.length; i++) {
+      for (const point of [polygon[0], polygon[i], polygon[i + 1]]) {
+        values[0].push(point[0] + shift, point[1], point[2]);
+        let offset = 3;
+        for (let k = 1; k < attributes.length; k++) {
+          const size = attributes[k][1].itemSize;
+          values[k].push(...point.slice(offset, offset + size));
+          offset += size;
+        }
+      }
+    }
+  }
+  for (let i = 0; i + 2 < count; i += 3) {
+    const triangle = [i, i + 1, i + 2].map(index => read(original.index ? original.index.getX(index) : index));
+    for (const [min, max, shift] of strips) {
+      let polygon = triangle;
+      if (min !== -Infinity) polygon = clipAt(polygon, 0, min, false);
+      if (max !== Infinity) polygon = clipAt(polygon, 0, max, true);
+      write(polygon, shift);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  for (const [i, [name, attribute]] of attributes.entries()) {
+    geometry.setAttribute(name, new THREE.Float32BufferAttribute(values[i], attribute.itemSize));
+  }
+  mesh.geometry = geometry;
+}
+
+function shiftPlanObject(object, strips) {
+  if (!object) return;
+  object.traverse(mesh => {
+    if (mesh.isMesh) shiftPlanMesh(mesh, strips);
+  });
+  object.userData.classroomPlanGeometryEdited = true;
+}
+
+const centralWings = [
+  ['C1 • Assembly court classrooms', 4],
+  ['East • Teaching wing', 4],
+  ['East rear • Three-storey wing', 2],
+  ['North • Three-storey wing', 2],
+  ['West • Teaching wing', 4],
+  ['West rear • Three-storey wing', 2]
+];
+const layoutParts = ['Exterior details', 'Gallery terracotta', 'Masonry and floors', 'Window glazing'];
+
+function shiftClassrooms(campus, wing, reference, offsetForRoom) {
+  const beforeRoom = THREE.PropertyBinding.sanitizeNodeName(wing) + '_•_P';
+  function visit(object) {
+    const at = object.name.indexOf(beforeRoom);
+    const room = at >= 0 ? object.name.slice(at + beforeRoom.length).match(/^\d(\d\d)(?:_|$)/) : null;
+    if (room) {
+      const offset = offsetForRoom(Number(room[1]));
+      if (offset) moveAcrossFacade(object, reference, offset);
+      return;
+    }
+    for (const child of object.children) visit(child);
+  }
+  visit(campus);
+}
+
+function centerC2Stairs(campus) {
+  const wing = 'C2 • U block west';
+  const stairs = named(campus, 'Stairs • C2 • Open pitch access and stairs');
+  const gallery = named(campus, wing + ' • Gallery terracotta');
+  const concrete = stairs && meshWithMaterial(stairs, /corridor concrete/i);
+  if (!gallery || !concrete) return;
+  concrete.geometry.computeBoundingBox();
+  gallery.geometry.computeBoundingBox();
+  const bay = concrete.geometry.boundingBox;
+  const { min, max } = gallery.geometry.boundingBox;
+  const divider = min.x + (max.x - min.x) * 2 / 3;
+  const target = stairs.worldToLocal(gallery.localToWorld(new THREE.Vector3(divider, 0, 0))).x;
+  const width = bay.max.x - bay.min.x;
+  const shift = target - bay.min.x;
+  for (const piece of ['Edge protection and structure', 'Gallery terracotta']) {
+    shiftPlanObject(named(campus, 'C2 connector • ' + piece), [
+      [-Infinity, bay.max.x, shift], [bay.max.x, Infinity, 0]
+    ]);
+  }
+  for (const part of layoutParts) {
+    shiftPlanObject(named(campus, wing + ' • ' + part), [
+      [-Infinity, divider, 0], [divider, Infinity, width]
+    ]);
+  }
+  shiftClassrooms(campus, wing, stairs, room => room > 2 ? width : 0);
+  moveAcrossFacade(stairs, stairs, shift);
+
+  const facade = named(campus, wing + ' • Exterior details');
+  const wall = facade && meshWithMaterial(facade, /warm limewash/i);
+  if (wall) {
+    for (const x of [bay.min.x - .02, bay.max.x + .02]) {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(.14, 6.9, 9.16), wall.material);
+      side.name = 'C2 stairwell masonry';
+      side.position.set(x, 3.35, -4.64);
+      side.receiveShadow = true;
+      stairs.add(side);
+    }
+  }
+}
+
+export function relocateClassroomStairs(campus) {
+  campus.updateMatrixWorld(true);
+  for (const [wing, rooms] of centralWings) {
+    const stairs = named(campus, 'Stairs • ' + wing);
+    const gallery = named(campus, wing + ' • Gallery terracotta');
+    const concrete = stairs && meshWithMaterial(stairs, /corridor concrete/i);
+    if (!gallery || !concrete) continue;
+    concrete.geometry.computeBoundingBox();
+    gallery.geometry.computeBoundingBox();
+    const bay = concrete.geometry.boundingBox;
+    const { min, max } = gallery.geometry.boundingBox;
+    const width = bay.max.x - bay.min.x;
+    const leftBay = bay.min.x < 0;
+    const firstRoom = leftBay ? bay.max.x : min.x;
+    const endRoom = leftBay ? max.x : bay.min.x;
+    const divider = (firstRoom + endRoom) / 2;
+    const shift = leftBay ? divider - bay.max.x : divider - bay.min.x;
+    const strips = leftBay
+      ? [[-Infinity, bay.max.x, shift], [bay.max.x, divider, -width], [divider, Infinity, 0]]
+      : [[-Infinity, divider, 0], [divider, bay.min.x, width], [bay.min.x, Infinity, shift]];
+    for (const part of layoutParts) shiftPlanObject(named(campus, wing + ' • ' + part), strips);
+    // The former end return lands beside the new central well after shifting the bays.
+    // Remove it across the gallery, outside the strip occupied by the front railing.
+    const facade = named(campus, wing + ' • Exterior details');
+    const galleryRail = facade && meshWithMaterial(facade, /railing/i);
+    const returnX = leftBay ? divider - width + .10 : divider + width - .10;
+    if (galleryRail) cutOpening(galleryRail, [
+      [0, returnX - .18, false], [0, returnX + .18, true],
+      [1, 3.4, false], [2, .07, false], [2, 2.116, true]
+    ]);
+    shiftClassrooms(campus, wing, stairs, room => {
+      if (leftBay) return room <= rooms / 2 ? -width : 0;
+      return room > rooms / 2 ? width : 0;
+    });
+    moveAcrossFacade(stairs, stairs, shift);
+  }
+  centerC2Stairs(campus);
+  styleClassroomStairs(campus);
+  campus.userData.interiorClassroomStairs = true;
+}
+
+function schoolTerrazzo() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 384;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#94766c';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  const colors = ['#d3c0ad', '#b19a8a', '#e0cab6', '#6e5752', '#a38a7b'];
+  let seed = 68457;
+  const random = () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 9200; i++) {
+    context.fillStyle = colors[Math.floor(random() * colors.length)];
+    context.globalAlpha = .35 + random() * .55;
+    const x = Math.floor(random() * canvas.width);
+    const y = Math.floor(random() * canvas.height);
+    context.fillRect(x, y, .6 + random() * 2.2, .6 + random() * 1.8);
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 4;
+  return new THREE.MeshStandardMaterial({ name: 'Rose-brown school terrazzo', map, roughness: .76 });
+}
+
+function projectStairUVs(geometry) {
+  const { position, normal } = geometry.attributes;
+  const uv = new Float32Array(position.count * 2);
+  const tilesPerMetre = 1.65;
+  for (let i = 0; i < position.count; i++) {
+    const nx = Math.abs(normal.getX(i));
+    const ny = Math.abs(normal.getY(i));
+    const nz = Math.abs(normal.getZ(i));
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    uv[i * 2] = (nx > ny && nx > nz ? z : x) * tilesPerMetre;
+    uv[i * 2 + 1] = (ny >= nx && ny >= nz ? z : y) * tilesPerMetre;
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
+function stairHandrailCap(stairs, material, x, fromY, fromZ, toY, toZ) {
+  const from = new THREE.Vector3(x, fromY, fromZ);
+  const to = new THREE.Vector3(x, toY, toZ);
+  const span = to.clone().sub(from);
+  const geometry = new THREE.BoxGeometry(.175, span.length(), .10);
+  projectStairUVs(geometry);
+  const cap = new THREE.Mesh(geometry, material);
+  cap.name = 'Terrazzo handrail cap';
+  cap.position.copy(from).lerp(to, .5);
+  cap.quaternion.setFromUnitVectors(UP, span.normalize());
+  cap.receiveShadow = true;
+  stairs.add(cap);
+}
+
+function addCourtyardLanding(stairs, center, material) {
+  const left = center - 1.24;
+  const right = center + .97;
+  const near = 2.08;
+  const far = 2.87;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    left,-.19,near, right,-.19,near, left,-.19,far, right,-.19,far,
+    left,.055,near, right,.055,near, left,-.15,far, right,-.15,far
+  ], 3));
+  geometry.setIndex([
+    4,6,7, 4,7,5, 0,1,3, 0,3,2, 0,4,5, 0,5,1,
+    2,3,7, 2,7,6, 0,2,6, 0,6,4, 1,5,7, 1,7,3
+  ]);
+  geometry.computeVertexNormals();
+  projectStairUVs(geometry);
+  const landing = new THREE.Mesh(geometry, material);
+  landing.name = "Stairs_courtyard_landing";
+  landing.receiveShadow = true;
+  stairs.add(landing);
+}
+
+function styleClassroomStairs(campus) {
+  const wall = meshWithMaterial(campus, /weathered ivory plaster/i)?.material
+    ?? new THREE.MeshStandardMaterial({ color: 0xd7ccaf, roughness: .90 });
+  const terrazzo = schoolTerrazzo();
+  const circle = new THREE.TorusGeometry(.108, .014, 6, 18);
+  const ringSupport = new THREE.BoxGeometry(.016, .29, .016);
+  const names = [...centralWings.map(([name]) => name), 'C2 • Open pitch access and stairs'];
+  for (const name of names) {
+    const stairs = named(campus, 'Stairs • ' + name);
+    if (!stairs) continue;
+    const concrete = meshWithMaterial(stairs, /corridor concrete/i);
+    const railing = meshWithMaterial(stairs, /railing/i);
+    if (!concrete || !railing) continue;
+    stairs.userData.classroomPlanGeometryEdited = true;
+    concrete.geometry = concrete.geometry.clone();
+    concrete.geometry.computeBoundingBox();
+    const bounds = concrete.geometry.boundingBox;
+    const center = (bounds.min.x + bounds.max.x) / 2;
+    const levels = Math.round(bounds.max.y / 3.55);
+    projectStairUVs(concrete.geometry);
+    concrete.material = terrazzo;
+    concrete.userData.relocatedStairTreads = true;
+    if (levels > 1) cutOpening(railing, [
+      [0, bounds.min.x + .14, false], [0, center - .12, true],
+      [1, 3.52, false], [1, 4.82, true], [2, -2.65, false], [2, -1.7, true]
+    ]);
+    for (let level = 0; level < levels; level++) {
+      const base = level * 3.55;
+      stairHandrailCap(stairs, terrazzo, center - .108, base + 1.23, -1.89, base + 2.85, -4.53);
+      stairHandrailCap(stairs, terrazzo, center + .108, base + 4.63, -1.89, base + 3.01, -4.53);
+      const landing = base + 1.775;
+      // Close the joint behind the stairwell landing above the ironwork.
+      const fascia = new THREE.Mesh(new THREE.BoxGeometry(bounds.max.x - bounds.min.x + .08, .26, .12), wall);
+      fascia.name = "Stairwell landing fascia";
+      fascia.position.set(center, base + 3.51, bounds.min.z - .07);
+      fascia.receiveShadow = true;
+      stairs.add(fascia);
+      const capGeometry = new THREE.BoxGeometry(bounds.max.x - bounds.min.x - .08, .10, .16);
+      projectStairUVs(capGeometry);
+      const landingCap = new THREE.Mesh(capGeometry, terrazzo);
+      landingCap.name = 'Terrazzo landing handrail';
+      landingCap.position.set(center, landing + 1.07, bounds.min.z + .075);
+      landingCap.receiveShadow = true;
+      stairs.add(landingCap);
+      for (let x = bounds.min.x + .32; x < bounds.max.x - .24; x += .38) {
+        const ring = new THREE.Mesh(circle, railing.material);
+        ring.name = 'Landing iron ring';
+        ring.position.set(x, landing + .56, bounds.min.z + .075);
+        stairs.add(ring);
+        for (const height of [.30, .82]) {
+          const support = new THREE.Mesh(ringSupport, railing.material);
+          support.name = 'Landing iron upright';
+          support.position.set(x, landing + height, ring.position.z);
+          stairs.add(support);
+        }
+      }
+    }
+
+    // Reverse which side of the landing starts the ascent while retaining
+    // the enclosure and the connection to each gallery.
+    addCourtyardLanding(stairs, center, terrazzo);
+    stairs.translateX((bounds.min.x + bounds.max.x) * stairs.scale.x);
+    stairs.scale.x *= -1;
+  }
+}
+
+const wing = {
+  c1: 'C1 • Assembly court classrooms',
+  c2West: 'C2 • U block west',
+  c2East: 'C2 • U block east',
+  east: 'East • Teaching wing',
+  eastRear: 'East rear • Three-storey wing',
+  north: 'North • Three-storey wing',
+  west: 'West • Teaching wing',
+  westRear: 'West rear • Three-storey wing'
+};
+
+const galleryLinks = [
+  { id: 'west', a: [wing.west, 'right', [[-37.20,-60.60],[-34.74,-60.60]]],
+    b: [wing.westRear, 'left', [[-36.99,-61.51],[-34.53,-61.51]]] },
+  { id: 'west-c1', a: [wing.westRear, 'front', [[-34.56,-73.30],[-34.56,-70.84]]],
+    b: [wing.c1, 'left', [[-33.66,-73.30],[-33.66,-70.84]]] },
+  { id: 'c1-c2', a: [wing.c1, 'right', [[1.17,-73.30],[1.17,-70.84]]],
+    b: [wing.c2West, 'left', [[1.40,-73.30],[1.40,-70.84]]] },
+  { id: 'c2-east', a: [wing.c2East, 'right', [[41.53,-73.30],[41.53,-70.84]]],
+    b: [wing.eastRear, 'front', [[46.71,-73.30],[46.71,-70.84]]], canopy: true },
+  { id: 'east', a: [wing.east, 'left', [[49.73,-60.55],[47.27,-60.55]]],
+    b: [wing.eastRear, 'right', [[49.14,-61.43],[46.68,-61.43]]] },
+  { id: 'north', a: [wing.north, 'front', [[48.14,-85.07],[46.68,-85.07]]],
+    b: [wing.eastRear, 'left', [[49.14,-83.06],[46.68,-83.06]]], levels: 2 }
+];
+
+function galleryFloor(campus, label) {
+  return named(campus, label + ' • Gallery terracotta');
+}
+
+function openGalleryPortal(campus, label, edge, ends, level) {
+  const gallery = galleryFloor(campus, label);
+  const facade = named(campus, label + ' • Exterior details');
+  const rail = facade && meshWithMaterial(facade, /railing/i);
+  if (!gallery || !rail) return;
+  let footprint;
+  if (edge === 'front') {
+    const xs = ends.map(([x,z]) => gallery.worldToLocal(new THREE.Vector3(x,0,z)).x);
+    footprint = [[2,2.06,false], [2,2.31,true],
+      [0,Math.min(...xs)+.055,false], [0,Math.max(...xs)-.055,true]];
+  } else {
+    gallery.geometry.computeBoundingBox();
+    const edgeX = gallery.geometry.boundingBox[edge === 'left' ? 'min' : 'max'].x;
+    footprint = [[2,.045,false], [2,2.116,true], [0,edgeX-.26,false], [0,edgeX+.26,true]];
+  }
+  cutOpening(rail, [...footprint, [1,level-.055,false], [1,level+1.20,true]]);
+  facade.userData.classroomPlanGeometryEdited = true;
+}
+
+function galleryPrism(corners, depth) {
+  const shape = new THREE.Shape(corners.map(([x,z]) => new THREE.Vector2(x,-z)));
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+  geometry.rotateX(-Math.PI / 2);
+  projectStairUVs(geometry);
+  return geometry;
+}
+
+function galleryGuard(a, b, y, material) {
+  const dx = b[0] - a[0], dz = b[1] - a[1];
+  const length = Math.hypot(dx, dz);
+  const angle = -Math.atan2(dz, dx);
+  const pieces = [];
+  const bar = (width, height, depth, x, py, z) => {
+    const geometry = new THREE.BoxGeometry(width, height, depth);
+    geometry.rotateY(angle);
+    geometry.translate(x, py, z);
+    pieces.push(geometry);
+  };
+  const middle = [(a[0]+b[0])/2, (a[1]+b[1])/2];
+  bar(length+.025, .075, .065, middle[0], y+1.07, middle[1]);
+  bar(length, .035, .035, middle[0], y+.12, middle[1]);
+  const count = Math.max(1, Math.ceil(length / .14));
+  for (let i = 0; i <= count; i++) {
+    const t=i/count;
+    bar(.026, 1.06, .03, a[0]+t*dx, y+.54, a[1]+t*dz);
+  }
+  const geometry = mergeGeometries(pieces);
+  for (const piece of pieces) piece.dispose();
+  const guard = new THREE.Mesh(geometry, material);
+  guard.name = 'Gallery link edge railing';
+  guard.receiveShadow = true;
+  return guard;
+}
+
+export function connectClassroomGalleries(campus) {
+  campus.updateMatrixWorld(true);
+  const group = new THREE.Group();
+  group.name = 'Classroom gallery links';
+  group.userData.campusNewGallery = true;
+  const iron = new THREE.MeshStandardMaterial({ name:'Patinated gallery iron', color:0x254142, roughness:.75 });
+  const plaster = new THREE.MeshStandardMaterial({ name:'Gallery link plaster', color:0xd4c7aa, roughness:.91 });
+  campus.add(group);
+  for (const link of galleryLinks) {
+    const [aName,aEdge,aEnds] = link.a;
+    const [bName,bEdge,bEnds] = link.b;
+    const aFloor = galleryFloor(campus,aName), bFloor = galleryFloor(campus,bName);
+    if (!aFloor?.isMesh || !bFloor?.isMesh) continue;
+    const corners = [...aEnds,...[...bEnds].reverse()];
+    for (let i = 1; i <= (link.levels ?? 1); i++) {
+      const level = i * 3.55;
+      const ya=aFloor.localToWorld(new THREE.Vector3(0,level,0)).y;
+      const yb=bFloor.localToWorld(new THREE.Vector3(0,level,0)).y;
+      if (Math.abs(ya-yb) > .05) continue;
+      const y=(ya+yb)/2;
+      openGalleryPortal(campus,aName,aEdge,aEnds,level);
+      openGalleryPortal(campus,bName,bEdge,bEnds,level);
+      const deck = new THREE.Mesh(galleryPrism(corners,.18), aFloor.material);
+      deck.position.y = y-.185;
+      deck.name = 'Gallery terracotta link ' + link.id;
+      deck.receiveShadow = true;
+      deck.userData.galleryLink = { id:link.id, level:i+1, y, start:aEnds, end:bEnds };
+      group.add(deck);
+      group.add(galleryGuard(aEnds[0],bEnds[0],y,iron), galleryGuard(aEnds[1],bEnds[1],y,iron));
+      if (link.canopy) {
+        const cover = new THREE.Mesh(galleryPrism(corners,.15),plaster);
+        cover.position.y = y+2.85;
+        cover.name = 'Gallery link roof';
+        cover.receiveShadow = true;
+        group.add(cover);
+      }
+    }
+  }
+}
+
+const classLimits = { 10: ['C',10], 11: ['B',11], 12: ['A',9] };
+
+export function isCurrentSchoolClass(value) {
+  const match = /^(10|11|12)([A-Z])([1-9]\d?)$/.exec(value);
+  if (!match) return false;
+  const [letter, last] = classLimits[match[1]];
+  return match[2] === letter && Number(match[3]) <= last;
+}
+
+export function updateSchoolClassSigns(campus) {
+  const extraSeniorRooms = new Map([[19, '12A7'], [20, '12A8'], [21, '12A9']]);
+  for (const sign of campus.children) {
+    const name = /^Plaque_•_(1[012])[A-Z](\d+)_•_/.exec(sign.name);
+    if (!name || !sign.isMesh || !sign.material?.map) continue;
+    const [letter, last] = classLimits[name[1]];
+    const number=Number(name[2]);
+    const senior = name[1] === '11' && sign.name.includes('C2_•_U_block_west')
+      ? extraSeniorRooms.get(number) : undefined;
+    const c1Subject = name[1] === '10' && sign.name.includes('C1_•_Assembly_court_classrooms')
+      ? ({ 11: 'TỰ NHIÊN', 12: 'XÃ HỘI' })[number] : undefined;
+    const label = c1Subject ?? senior ?? (number <= last ? name[1]+letter+number : 'PHÒNG HỌC');
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 160;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle='#132b40';
+    ctx.fillRect(0,0,512,160);
+    ctx.strokeStyle='#a5becf';
+    ctx.lineWidth=4;
+    ctx.strokeRect(9,9,494,142);
+    ctx.fillStyle='#f6f1e5';
+    ctx.font=!isCurrentSchoolClass(label)?'bold 65px sans-serif':'bold 105px sans-serif';
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.fillText(label,256,83);
+    const map = new THREE.CanvasTexture(canvas);
+    map.flipY = sign.material.map.flipY;
+    map.colorSpace = THREE.SRGBColorSpace;
+    sign.material = sign.material.clone();
+    sign.material.map = map;
+    sign.userData.classroomPlanGeometryEdited = true;
+    sign.userData.schoolClassLabel = label;
+  }
 }

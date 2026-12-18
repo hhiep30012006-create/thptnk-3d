@@ -6,7 +6,7 @@
 - `app.js`: tải mô hình GLB, tạo nhân vật, điều khiển đi lại, bản đồ nhỏ và giới hạn di chuyển theo ranh đỏ.
 - `style.css`: giao diện máy tính và điện thoại.
 - `server.js`: máy chủ phục vụ trang web, chat chung và đồng bộ nhân vật qua mạng nội bộ.
-- `assets/Nguyenkhuyen1989.glb`: mô hình gốc của trường, dung lượng khoảng 28 MB. `npm ci` ghép lại mô hình từ `release-assets/` và kiểm tra SHA-256 trước khi chạy.
+- `assets/Nguyenkhuyen1989-LoiThongC2.glb` là mô hình game. Lệnh `npm ci` ghép tệp từ `release-assets` và kiểm tra SHA-256.
 
 ## Chạy thử trên máy
 

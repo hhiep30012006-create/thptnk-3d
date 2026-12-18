@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createCampusActivities, createCampusProp } from './campus-activities.js';
-import { setDeskPose } from './campus-classrooms.js';
+import { connectClassroomGalleries, isCurrentSchoolClass, relocateClassroomStairs, setDeskPose, updateSchoolClassSigns } from './campus-classrooms.js';
 import { setParkingPose } from './campus-parking.js';
 import { LightingController, BASE_SHADOWS, CLEAR_DAY_SHADOWS, CLEAR_SUMMER_MORNING, daytimeOvercast, visualPresets, formatLocalClock } from './campus-lighting.js';
 import { createPresencePanel, PRESENCE_HEARTBEAT_MS, PRESENCE_IDLE_MS } from './campus-presence.js';
@@ -15,7 +15,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const $ = selector => document.querySelector(selector);
 const scene = new THREE.Scene();
@@ -306,7 +305,7 @@ const summerCloudMaterial = buildSummerCloudWisps();
 const SCHOOL_WEATHER_URL = 'https://api.open-meteo.com/v1/forecast?latitude=20.69795&longitude=106.46866&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,weather_code,cloud_cover,wind_speed_10m&timezone=Asia%2FHo_Chi_Minh';
 const environmentStatus = $('#environmentStatus');
 const mobileEnvironmentClock = $('#mobileEnvironmentClock');
-const environment = { cloudCover: 0, weatherCode: 0, temperature: null, rain: 0, updatedAt: null, unavailable: false };
+const environment = { cloudCover: 0, weatherCode: 0, temperature: null, rain: 0, windSpeed: 0, updatedAt: null, unavailable: false };
 
 function weatherLabel(code) {
   if ([0].includes(code)) return 'Trời quang';
@@ -539,6 +538,7 @@ async function refreshCurrentWeather() {
     environment.weatherCode = Number(data.current.weather_code ?? 0);
     environment.temperature = Number(data.current.temperature_2m);
     environment.rain = Number(data.current.rain ?? 0) + Number(data.current.showers ?? 0);
+    environment.windSpeed = Math.max(0, Number(data.current.wind_speed_10m) || 0);
     environment.updatedAt = new Date();
     environment.unavailable = false;
     updateEnvironmentLighting();
@@ -570,7 +570,7 @@ scene.add(ground);
 const groundHalfWidth = ground.geometry.parameters.width / 2;
 const groundHalfDepth = ground.geometry.parameters.height / 2;
 const walkableGrid = new Map();
-const CAMPUS_MODEL_URL = './assets/Nguyenkhuyen1989.glb';
+const CAMPUS_MODEL_URL = './assets/Nguyenkhuyen1989-LoiThongC2.glb';
 
 // The detailed November campus export keeps the same layout but was exported
 // with descriptive Blender names.  Gameplay was written against the compact
@@ -622,7 +622,6 @@ let avatar = null;
 let campusLoaded = false;
 let started = false;
 let roomServerClockOffsetMs = 0;
-let stepDistance = 0;
 let nextAmbience = 0;
 const PLAYER_RADIUS = 0.28;
 const PLAYER_HEIGHT = 1.78;
@@ -816,7 +815,10 @@ function indexCollisionTriangles(object, walkingWalls, maxCollisionY, cameraSurf
     const normalLengthSquared = normal.lengthSq();
     // Walkable slopes, floors and flat undersides are handled by the ground probe.
     if (normalLengthSquared === 0) continue;
-    const wall = walkingWalls && Math.min(a.y, b.y, c.y) <= maxCollisionY
+    // Floor probes handle the shallow risers. The railings still block the sides.
+    const stairRiser = object.userData.relocatedStairTreads
+      && Math.max(a.y, b.y, c.y) - Math.min(a.y, b.y, c.y) <= .26;
+    const wall = !stairRiser && walkingWalls && Math.min(a.y, b.y, c.y) <= maxCollisionY
       && normal.y ** 2 < .62 ** 2 * normalLengthSquared;
     if (!wall && !cameraSurface) continue;
     const grid = wall ? wallGrid : cameraSurfaceGrid;
@@ -1029,12 +1031,14 @@ function packCharacterPart(part) {
     mesh.updateMatrix();
     const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
     for (const name of Object.keys(geometry.attributes)) {
-      if (name !== 'position' && name !== 'normal') geometry.deleteAttribute(name);
+      if (name !== 'position' && name !== 'normal' && name !== 'color') geometry.deleteAttribute(name);
     }
     geometry.applyMatrix4(mesh.matrix);
-    const colors = new Float32Array(geometry.attributes.position.count * 3);
-    for (let i = 0; i < colors.length; i += 3) mesh.material.color.toArray(colors, i);
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    if (!geometry.hasAttribute('color')) {
+      const colors = new Float32Array(geometry.attributes.position.count * 3);
+      for (let i = 0; i < colors.length; i += 3) mesh.material.color.toArray(colors, i);
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    }
     return geometry;
   });
   const packed = mergeGeometries(geometries);
@@ -1668,6 +1672,36 @@ function makeMat(color, roughness = 0.8) {
   return new THREE.MeshStandardMaterial({ color, roughness });
 }
 
+// Three octagonal rings soften the silhouette with 44 triangles.
+function tailoredGeometry(width, height, depth, bevel, waist = 1) {
+  const x = width / 2, y = height / 2, z = depth / 2;
+  const radius = Math.min(bevel, x * .45, z * .45, y * .45);
+  const positions = [], indices = [];
+  for (const [level, inset, taper] of [
+    [-y, 0, waist],
+    [y - radius, 0, 1], [y, radius * .68, .98]
+  ]) {
+    const a = x * taper - inset, b = z - inset;
+    const r = radius * (inset ? .55 : 1);
+    for (const [px, pz] of [
+      [-a + r, b], [a - r, b], [a, b - r], [a, -b + r],
+      [a - r, -b], [-a + r, -b], [-a, -b + r], [-a, b - r]
+    ]) positions.push(px, level, pz);
+  }
+  for (let ring = 0; ring < 2; ring++) {
+    for (let i = 0; i < 8; i++) {
+      const a = ring * 8 + i, b = ring * 8 + (i + 1) % 8;
+      indices.push(a, b, b + 8, a, b + 8, a + 8);
+    }
+  }
+  for (let i = 1; i < 7; i++) indices.push(0, i + 1, i, 16, 16 + i, 17 + i);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 function rigBone(name) {
   const bone = new THREE.Bone();
   bone.name = 'mixamorig' + name;
@@ -1679,146 +1713,287 @@ function avatarTag(profile = {}) {
     profile.year ? 'K' + profile.year + '–' + (Number(profile.year) + 3) : ''].filter(Boolean).join(' · ');
 }
 
-let faceAtlas;
 let speakingCharacter;
 
-function characterFaces() {
-  if (faceAtlas) return faceAtlas;
+const studentFaces = new Map();
+
+function shapedStudentHead(girl, profile) {
+  const width = girl ? .145 : .153;
+  const rings = [
+    [-.18,.045,.046,.025], [-.151,.088,.083,.088],
+    [-.105,.123,.118,.118], [-.045,width,.137,.128],
+    [.027,width,.139,.133], [.102,.137,.129,.13],
+    [.154,.105,.090,.109], [.182,.042,.037,.052]
+  ];
+  const silhouette = profile ? [rings[0],rings[2],rings[4],rings[5],rings[7]] : rings;
+  return radialStudentGeometry(profile ? 12 : 14, silhouette.length, (angle, ring) => {
+    const [y, x, front, back] = silhouette[ring];
+    const cosine = Math.cos(angle);
+    return [Math.sin(angle) * x * (profile?.width ?? 1), y * (profile?.length ?? 1),
+      cosine >= 0 ? Math.pow(cosine, .62) * front - .008 : cosine * back - .009];
+  });
+}
+
+function radialStudentGeometry(segments, rings, point, close = true) {
+  const positions = [], indices = [];
+  for (let ring = 0; ring < rings; ring++) {
+    for (let i = 0; i < segments; i++) positions.push(...point(i * Math.PI * 2 / segments, ring));
+  }
+  for (let ring = 0; ring < rings - 1; ring++) {
+    for (let i = 0; i < segments; i++) {
+      const a = ring * segments + i, b = ring * segments + (i + 1) % segments;
+      indices.push(a,b,b + segments,a,b + segments,a + segments);
+    }
+  }
+  const last = (rings - 1) * segments;
+  for (let i = 1; i < segments - 1; i++) {
+    indices.push(last,last + i,last + i + 1);
+    if (close) indices.push(0,i + 1,i);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions,3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function shapedStudentHair(girl, profile) {
+  const levels = [[1,0],[1.01,.33],[.86,.69],[.57,.91],[.16,1]];
+  if (profile) levels.splice(1,1);
+  const segments = profile ? 14 : 22;
+  const shell = radialStudentGeometry(segments, levels.length, (angle, ring) => {
+    const [radius, rise] = levels[ring];
+    const front = Math.cos(angle), side = Math.sin(angle);
+    const temple = Math.pow(Math.abs(side), 6);
+    const sweep = .019 * Math.sin(angle * 3 - .65) * Math.max(0,front);
+    let hairline = front > 0
+      ? (girl ? .067 : .084) + .042 * front + side * front * (girl ? .074 : .06) + sweep - temple * (girl ? .097 : .063)
+      : -.012 + .024 * front - temple * (girl ? .033 : .018);
+    if (profile) {
+      hairline += profile.hairline ?? 0;
+      if (front < 0 && profile.hair === 'loose') hairline -= .098 * -front;
+    }
+    const wave = girl ? .007 * Math.cos(angle * 4) : .019 * Math.cos(angle * 5 + rise * 2.4);
+    const quiff = girl ? 0 : Math.max(0,front) * (1 - side) * .022;
+    return [
+      side * (.17 + wave * .24) * radius * (profile?.width ?? 1) + (profile?.sweep ?? -.018) * rise,
+      hairline * (1 - rise) + ((profile?.crown ?? .204) + quiff + wave * .62) * rise,
+      front * (.163 + wave * .37) * radius * (front > 0 ? 1 : .98) - .015
+    ];
+  }, false);
+  const values = [];
+  const dark = new THREE.Color(profile?.hairColor ?? 0x291e1a);
+  const highlighted = new THREE.Color(profile?.shine ?? (girl ? 0x47372e : 0x524135));
+  const color = new THREE.Color();
+  for (let i = 0; i < shell.attributes.position.count; i++) {
+    const angle = (i % segments) * Math.PI * 2 / segments;
+    const ring = Math.floor(i / segments);
+    const streak = .5 + .5 * Math.cos(angle * (girl ? 3 : 5) + ring * .66);
+    color.copy(dark).lerp(highlighted, streak * (.26 + ring * .095));
+    values.push(color.r,color.g,color.b);
+  }
+  shell.setAttribute('color',new THREE.Float32BufferAttribute(values,3));
+  return shell;
+}
+
+function createStudentFaces(girl, headGeometry, profile) {
   const tile = 128;
   const canvas = document.createElement('canvas');
   canvas.width = tile * 4;
-  canvas.height = tile * 2;
-  const ctx = canvas.getContext('2d');
+  canvas.height = tile;
+  const context = canvas.getContext('2d');
+  const surface = new THREE.Mesh(headGeometry);
+  const ray = new THREE.Raycaster();
   const frames = [];
-  for (let row = 0; row < 2; row++) {
-    frames[row] = [];
-    for (let frame = 0; frame < 4; frame++) {
-      ctx.save();
-      ctx.translate(frame * tile, row * tile);
-      ctx.lineCap = 'round';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = ctx.fillStyle = '#35241f';
-      for (const x of [38, 90]) {
-        ctx.beginPath();
-        ctx.moveTo(x - 10, frame === 3 && x === 90 ? 43 : 38);
-        ctx.quadraticCurveTo(x, frame === 3 ? 38 : 31, x + 10, frame === 3 && x === 38 ? 43 : 38);
-        ctx.stroke();
-        ctx.beginPath();
-        if (frame === 1 || frame === 2) {
-          ctx.moveTo(x - 8, 61);
-          ctx.quadraticCurveTo(x, 46, x + 8, 61);
-          ctx.stroke();
-        } else {
-          ctx.ellipse(x, 58, frame === 3 ? 6 : 5, frame === 3 ? 8.5 : 7, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      ctx.strokeStyle = '#91614d';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath(); ctx.moveTo(64, 65); ctx.lineTo(62, 75); ctx.lineTo(66, 75); ctx.stroke();
-      ctx.strokeStyle = ctx.fillStyle = '#633530';
-      ctx.lineWidth = 3.3;
-      ctx.beginPath();
-      if (frame === 3) {
-        ctx.ellipse(64, 93, 7, 8, 0, 0, Math.PI * 2); ctx.fill();
-      } else if (frame === 2) {
-        ctx.moveTo(53, 88); ctx.lineTo(75, 88);
-        ctx.bezierCurveTo(73, 103, 55, 103, 53, 88); ctx.fill();
-      } else {
-        ctx.moveTo(53, 88); ctx.quadraticCurveTo(64, frame === 1 ? 102 : 97, 75, 88); ctx.stroke();
-      }
-      if (row) {
-        ctx.strokeStyle = '#2c282a';
-        ctx.lineWidth = 3.2;
-        for (const x of [38, 90]) {
-          ctx.beginPath(); ctx.roundRect(x - 17, 44, 34, 28, 9); ctx.stroke();
-        }
-        ctx.beginPath(); ctx.moveTo(55, 56); ctx.quadraticCurveTo(64, 51, 73, 56); ctx.stroke();
-      }
-      ctx.restore();
-      const geometry = new THREE.PlaneGeometry(.375, .36);
-      const uv = geometry.attributes.uv;
-      const inset = 1 / tile;
-      for (let i = 0; i < uv.count; i++) {
-        uv.setXY(i, (frame + inset + uv.getX(i) * (1 - 2 * inset)) / 4,
-          (1 - row + inset + uv.getY(i) * (1 - 2 * inset)) / 2);
-      }
-      frames[row].push(geometry);
-    }
-  }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  faceAtlas = { frames, material: new THREE.MeshBasicMaterial({ map: texture, alphaTest: .32, toneMapped: false }) };
-  return faceAtlas;
+  const material = new THREE.MeshBasicMaterial({ map: texture, alphaTest: .30, toneMapped: false });
+
+  for (let frame = 0; frame < 4; frame++) {
+    context.save();
+    context.translate(frame * tile,0);
+    context.lineCap = 'round';
+    for (const x of [34,94]) {
+      const sign = Math.sign(x - 64);
+      context.lineWidth = profile?.older ? 4.2 : girl ? 3.8 : 5.4;
+      context.strokeStyle = profile?.greyBrows ? '#6d574c' : '#392b24';
+      context.beginPath();
+      context.moveTo(x - 12,29 + (frame === 3 ? -3 * sign : 0));
+      context.quadraticCurveTo(x, girl ? 18 : 21, x + 12,28);
+      context.stroke();
+      if (frame === 1 || frame === 2 || (frame === 0 && profile?.greyBrows)) {
+        context.lineWidth = 3.2;
+        context.beginPath();
+        context.moveTo(x - 10,54);
+        context.quadraticCurveTo(x,43,x + 10,54);
+        context.stroke();
+      } else {
+        const eyeX = girl ? 12.5 : 11.9, eyeY = girl ? 11 : 9.3;
+        context.beginPath();
+        context.ellipse(x,49,eyeX,eyeY,0,0,Math.PI * 2);
+        context.fillStyle = '#fff6e9';
+        context.fill();
+        context.lineWidth = 2.15;
+        context.beginPath();
+        context.ellipse(x,49,eyeX,eyeY,0,Math.PI,Math.PI * 2);
+        context.stroke();
+        context.beginPath();
+        context.ellipse(x,49.4,girl ? 7.8 : 7.1,eyeY - .5,0,0,Math.PI * 2);
+        context.fillStyle = '#513425';
+        context.fill();
+        context.beginPath();
+        context.arc(x - 1.8,46,2.25,0,Math.PI * 2);
+        context.fillStyle = '#fff9ef';
+        context.fill();
+      }
+    }
+    context.lineWidth = 2.4;
+    context.strokeStyle = '#a86f51';
+    context.beginPath();
+    context.moveTo(60,71);
+    context.quadraticCurveTo(64,75,69,71);
+    context.stroke();
+    context.fillStyle = context.strokeStyle = girl ? '#a95d52' : '#865042';
+    context.lineWidth = 3.0;
+    context.beginPath();
+    if (frame >= 2) {
+      context.ellipse(64,89,frame === 3 ? 6 : 11,frame === 3 ? 6 : 4.4,0,0,Math.PI * 2);
+      context.fill();
+    } else {
+      context.moveTo(51,86);
+      context.quadraticCurveTo(64,frame === 1 ? 101 : 95,77,86);
+      context.stroke();
+    }
+    if (profile?.older) {
+      context.strokeStyle = '#ad795e';
+      context.lineWidth = 1.5;
+      for (const x of [34,94]) {
+        context.beginPath();
+        context.moveTo(x - 7,64);
+        context.quadraticCurveTo(x,67,x + 7,64);
+        context.stroke();
+      }
+    }
+    if (profile?.glasses) {
+      context.strokeStyle = '#332c2a';
+      context.lineWidth = 2.55;
+      for (const x of [34,94]) {
+        context.beginPath();
+        if (profile.glasses === 'round') context.ellipse(x,49,17,16,0,0,Math.PI * 2);
+        else context.roundRect(x - 18,34,36,30,6);
+        context.stroke();
+      }
+      context.beginPath();
+      context.moveTo(52,48);
+      context.quadraticCurveTo(64,42,76,48);
+      context.stroke();
+    }
+    context.restore();
+
+    const detail = profile?.glasses ? 7 : profile ? 5 : 6;
+    const geometry = new THREE.PlaneGeometry(profile ? .232 : .222,.226,detail,detail);
+    const vertices = geometry.attributes.position;
+    const uv = geometry.attributes.uv;
+    for (let i = 0; i < vertices.count; i++) {
+      const x = vertices.getX(i), y = vertices.getY(i) - .035;
+      ray.ray.origin.set(x,y,1);
+      ray.ray.direction.set(0,0,-1);
+      const hit = ray.intersectObject(surface,false)[0];
+      vertices.setXYZ(i,x,y,(hit?.point.z ?? .087) + (profile ? .009 : .004));
+      uv.setX(i,(frame + .01 + uv.getX(i) * .98) / 4);
+    }
+    geometry.computeVertexNormals();
+    frames.push(geometry);
+  }
+  texture.needsUpdate = true;
+  surface.material.dispose();
+  return { frames, material };
 }
 
-function addCharacterHead(owner, skin, kind, y, glasses = false, hairStyle) {
+function addPlayerHead(owner, skin, girl, y, profile) {
   const pivot = rigBone('Head');
   pivot.position.y = y - .17;
   owner.add(pivot);
   const head = new THREE.Group();
   head.position.y = .17;
   pivot.add(head);
-  const width = .45, height = .47, depth = .41;
-  const rounded = (w, h, d, radius, material, x, py, z) => {
-    const mesh = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 1, radius), material);
-    mesh.position.set(x, py, z);
+  const hair = makeMat(profile?.hairColor ?? 0x2d241f);
+  const faceShape = shapedStudentHead(girl, profile);
+  const key = profile ?? girl;
+  if (!studentFaces.has(key)) studentFaces.set(key,createStudentFaces(girl,faceShape,profile));
+  head.add(new THREE.Mesh(faceShape,skin),new THREE.Mesh(shapedStudentHair(girl,profile),hair));
+
+  const oval = (material, x,y,z, width,height,depth) => {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1,profile ? 6 : 7,profile ? 3 : 4),material);
+    mesh.position.set(x,y,z);
+    mesh.scale.set(width,height,depth);
     head.add(mesh);
     return mesh;
   };
-  rounded(width, height, depth, .069, skin, 0, 0, 0);
-  const teacher = kind === 'principal';
-  const girl = kind === 'girl' || kind === 'studentGirl' || kind === 'flowerTeacher';
-  const hair = makeMat(teacher ? 0x595451 : girl ? 0x2e201a : 0x25201e);
-  const edge = makeMat(teacher ? 0x746e69 : 0x352821);
-  const wearsHat = kind === 'guard' || kind === 'banhmi' || kind === 'xoi';
-  rounded(width * 1.05, teacher ? .18 : .148, depth * 1.05, .031, hair,
-    0, wearsHat ? .133 : teacher ? .205 : .198, 0);
-  if (wearsHat) {
-    const hat = makeMat(kind === 'xoi' ? 0xf8f1dc : 0x263343);
-    rounded(.47, .12, .42, .035, hat, 0, .194, -.008);
-    rounded(.355, .028, .135, .012, hat, 0, .152, .204);
-    if (kind === 'guard') rounded(.054, .052, .012, .004, makeMat(0xe7c36b), 0, .194, .205);
-    rounded(.40, .20, .115, .025, edge, 0, -.006, -.175);
-  } else {
-    rounded(.416, girl ? .32 : .31, .16, .036, hair, 0, .025, -.152);
-    for (const side of [-1, 1]) rounded(.055, teacher ? .14 : .17, .155, .023, hair, side * .203, .077, -.029);
-    const fringe = rounded(teacher ? .262 : .32, teacher ? .060 : .055, .07, .020, edge,
-      teacher ? -.073 : -.024, .153, .189);
-    fringe.rotation.z = teacher ? -.15 : .09;
-    if (teacher) rounded(.092, .045, .052, .012, hair, .133, .154, .189);
-    if (hairStyle === 'low-bun' || hairStyle === 'half-up') {
-      const bun = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 5), hair);
-      bun.scale.set(.115, .091, .095);
-      bun.position.set(0, hairStyle === 'low-bun' ? -.112 : .064, -.258);
-      head.add(bun);
-      if (hairStyle === 'half-up') {
-        rounded(.29, .28, .095, .035, hair, 0, -.20, -.186);
-        rounded(.082, .036, .031, .010, makeMat(0xe68d92), .003, .027, -.33);
-      }
-    } else if (hairStyle === 'loose') {
-      rounded(.36, .61, .12, .04, hair, 0, -.267, -.185);
-      for (const side of [-1, 1]) {
-        rounded(.09, .38, .091, .028, hair, .152 * side, -.134, -.121).rotation.z = .11 * side;
-      }
-      rounded(.057, .015, .083, .004, makeMat(0xefbf67), .188, .118, .097).rotation.z = -.38;
-    } else if (girl) {
-      rounded(.101, .065, .078, .022, makeMat(0xa8423d), 0, -.061, -.25);
-      const tail = new THREE.Mesh(new THREE.CylinderGeometry(.058, .034, .24, 7, 1), hair);
-      tail.position.set(0, -.171, -.28);
-      tail.rotation.x = .18;
-      head.add(tail);
+  for (const side of [-1,1]) oval(skin,side * .142 * (profile?.width ?? 1),-.045,-.005,.028,.046,.031);
+  oval(skin,0,-.041,.124,.021,.024,.028);
+  if (girl && !profile) {
+    for (const side of [-1,1]) {
+      const strand = radialStudentGeometry(5,3,(angle, ring) => {
+        const [y,x,z,width,depth] = side === 1
+          ? [[-.096,.124,.107,.002,.003],[.002,.143,.093,.023,.025],[.092,.137,.076,.024,.025]][ring]
+          : [[-.071,.132,.106,.002,.003],[.014,.146,.089,.018,.023],[.096,.138,.071,.024,.024]][ring];
+        return [side * x + Math.sin(angle) * width, y, z + Math.cos(angle) * depth];
+      });
+      head.add(new THREE.Mesh(strand,hair));
+    }
+    oval(makeMat(0x795445),0,-.066,-.157,.058,.027,.035);
+    const tail = oval(hair,0,-.190,-.195,.073,.128,.053);
+    tail.rotation.x = .32;
+  }
+  if (profile?.hair === 'bun') oval(hair,0,-.035,-.159,.087,.065,.062);
+  if (profile?.hair === 'loose' || profile?.hair === 'half') {
+    oval(hair,0,-.137,-.135,.147,profile.hair === 'half' ? .185 : .134,.062);
+    for (const side of [-1,1]) oval(hair,side * .122,-.079,-.048,.043,.119,.081).rotation.z = side * .20;
+    if (profile.hair === 'half') oval(hair,0,.025,-.171,.066,.052,.04);
+  }
+  if (profile?.hair === 'pony') {
+    oval(makeMat(0x725047),0,-.066,-.150,.052,.025,.032);
+    oval(hair,0,-.178,-.181,.061,.116,.049).rotation.x = .23;
+  }
+  if (profile?.cap) {
+    const cap = makeMat(profile.cap);
+    oval(cap,0,.158,-.006,.177,.077,.157);
+    const brim = new THREE.Mesh(tailoredGeometry(.266,.024,.129,.006),cap);
+    brim.position.set(0,.131,.124);
+    brim.rotation.x = -.11;
+    head.add(brim);
+    if (profile.cap === 0x263450) {
+      const badge = new THREE.Mesh(new THREE.BoxGeometry(.037,.034,.012),makeMat(0xd2b16d));
+      badge.position.set(0,.167,.154);
+      head.add(badge);
     }
   }
-  const atlas = characterFaces();
-  const frames = atlas.frames[Number(glasses)];
-  const face = new THREE.Mesh(frames[0], atlas.material);
+  const { frames, material } = studentFaces.get(key);
+  const face = new THREE.Mesh(frames[0],material);
   face.name = 'characterFace';
-  face.position.set(0, -.014, depth / 2 + .003);
   head.add(face);
   owner.userData.face = { face, frames, pivot, frame: 0 };
   packCharacterPart(head);
 }
+
+const campusPortraits = {
+  principal: { width: 1.07, length: 1.03, glasses: 'square', older: true, hairline: .022,
+    sweep: .023, hairColor: 0x40332d, shine: 0x62574e },
+  teacher: { width: 1.01, length: 1.06, crown: .211, sweep: -.017 },
+  guard: { width: 1.10, length: .98, crown: .172, cap: 0x263450 },
+  'low-bun': { girl: true, hair: 'bun', glasses: 'square', width: .99, sweep: -.020 },
+  loose: { girl: true, hair: 'loose', width: .94, crown: .225, sweep: .017 },
+  'half-up': { girl: true, hair: 'half', width: .98, length: 1.02, sweep: -.006 },
+  canteen: { girl: true, hair: 'bun', older: true, width: 1.12, length: .94 },
+  xoi: { girl: true, hair: 'bun', older: true, greyBrows: true, width: 1.08, length: .96,
+    cap: 0xddc2a6, crown: .173, hairColor: 0x6d6058, shine: 0x95877c },
+  banhmi: { girl: true, hair: 'bun', width: 1.05, cap: 0xb79a78, crown: .173 },
+  monitor: { girl: true, hair: 'pony', glasses: 'round', width: .94, sweep: -.024 },
+  football: { width: .98, crown: .231, sweep: .029, hairline: -.004, shine: 0x614b3a },
+  studentBoy: { width: .97, crown: .206, sweep: .012 },
+  studentGirl: { girl: true, hair: 'pony', width: .96, sweep: -.016 }
+};
 
 function setFace(owner, frame, nod = 0) {
   const parts = owner?.userData.face;
@@ -1853,85 +2028,189 @@ function warnUniform() {
   if (guard) guard.root.userData.warningUntil = performance.now() + 2400;
 }
 
+function clothingGeometry(sections) {
+  return radialStudentGeometry(8, sections.length, (_angle, index) => {
+    const [height, width, depth] = sections[index];
+    const corner = Math.round(_angle * 8 / (2 * Math.PI)) % 8;
+    const outline = [[-.66,1],[.66,1],[1,.58],[1,-.58],[.66,-1],[-.66,-1],[-1,-.58],[-1,.58]];
+    const [x,z] = outline[corner];
+    return [x * width / 2,height,z * depth / 2];
+  });
+}
+
+function fabricPanel(parent, material, sections, zSign = 1) {
+  const vertices = [];
+  for (const [y,width,depth,fold] of sections) {
+    for (const x of [-1,0,1]) vertices.push(x * width / 2,y,(depth + (1 - Math.abs(x)) * fold) * zSign);
+  }
+  const indices = [];
+  for (let row = 0; row < sections.length - 1; row++) {
+    for (let column = 0; column < 2; column++) {
+      const a = row * 3 + column;
+      const triangles = [a,a+1,a+4,a,a+4,a+3];
+      if (zSign < 0) triangles.reverse();
+      indices.push(...triangles);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const panel = new THREE.Mesh(geometry,material);
+  parent.add(panel);
+  return panel;
+}
+
+function fabricTone(material, factor) {
+  return makeMat(material.color.clone().multiplyScalar(factor));
+}
+
+function addStudentShirtDetails(box, shirt, width, girl = false) {
+  const stitching = fabricTone(shirt,.79);
+  const button = fabricTone(shirt,1.07);
+  box(.017,.432,.009,stitching,0,1.115,.136);
+  for (const side of [-1,1]) {
+    const collar = box(.081,.101,.020,button,side * .054,1.357,.126);
+    collar.rotation.z = side * .55;
+    collar.rotation.x = -.24;
+  }
+  box(.059,.027,.008,makeMat(0x355782),-width * .28,1.245,.142);
+  if (girl) box(.045,.015,.009,button,-width * .28,1.245,.147);
+  for (const y of [1.24,1.14,1.04,.94]) box(.012,.012,.010,button,0,y,.145);
+}
+
+function addStudentBag(box, type, side) {
+  const leather = makeMat(0x6d4a35);
+  const flap = makeMat(0x885f46);
+  const metal = makeMat(0xa78a62);
+  if (type === 'backpack') {
+    box(.30,.39,.16,leather,0,1.06,-.207);
+    box(.22,.15,.043,flap,0,.99,-.292);
+    for (const offset of [-.15,.15]) box(.037,.41,.029,leather,offset,1.173,.147);
+    return;
+  }
+  for (const face of [-1, 1]) {
+    const strap = box(.035,.686,.023,leather,0,1.147,face * .143);
+    strap.rotation.z = side * .60;
+  }
+  const bag = box(.20,.215,.119,leather,side * .248,.830,.013);
+  bag.rotation.z = side * .13;
+  const lid = box(.19,.093,.038,flap,side * .241,.880,.074);
+  lid.rotation.z = side * .13;
+  box(.034,.036,.014,metal,side * .253,.845,.098);
+  const clasp = box(.047,.039,.013,metal,-side * .067,1.276,.163);
+  clasp.rotation.z = side * .60;
+}
+
 function makeAvatar(kind, outfit = {}) {
   const root = rigBone('Hips');
+  const girl = kind === 'girl';
+  const skirt = girl && outfit.pants === 'skirt';
+  const aoDai = girl && outfit.pants === 'aodai';
   const shirt = makeMat(outfit.shirt === 'blue' ? 0x70b9df : 0xf8f7ee);
-  const pants = makeMat(outfit.pants === 'blue' ? 0x243b5a : 0x151515);
+  const pants = makeMat(aoDai ? 0xeee9de : outfit.pants === 'blue' ? 0x243b5a : 0x242839);
   const skin = makeMat(0xe8bd98);
   const shoes = makeMat(0x282522);
-  const white = makeMat(0xffffff);
-  const addBox = (w,h,d,mat,x,y,z,parent=root) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat);
+  const white = makeMat(0xf7f0e7);
+  const addBox = (w,h,d,mat,x,y,z,parent=root, taper=1) => {
+    const mesh = new THREE.Mesh(Math.min(w,h,d) >= .055 ? tailoredGeometry(w,h,d,.024,taper) : new THREE.BoxGeometry(w,h,d), mat);
     mesh.position.set(x,y,z);
     parent.add(mesh);
     return mesh;
   };
 
-  const legs = [];
-  const knees = [];
-  for (const side of [-1, 1]) {
+  const addCloth = (parent, material, sections) => parent.add(new THREE.Mesh(clothingGeometry(sections),material));
+  const legs = [], knees = [], ankles = [], elbows = [];
+  const hipHeight = girl ? .839 : .859;
+  const separation = girl ? .100 : .109;
+  const kneeHeight = -.385;
+  const shoeBase = -hipHeight - kneeHeight;
+  for (const side of [-1,1]) {
     const leg = rigBone(side < 0 ? 'LeftUpLeg' : 'RightUpLeg');
-    leg.position.set(side * 0.105, 0.82, 0);
+    leg.position.set(side * separation,hipHeight,0);
     root.add(leg);
-    addBox(0.18,0.38,0.2,pants,0,-0.17,0,leg);
+    const legMaterial = skirt ? skin : pants;
+    addCloth(leg,legMaterial,[
+      [-.415,girl ? .137 : .153,.156],[-.19,girl ? .161 : .179,.176],[.038,girl ? .189 : .199,.193]
+    ]);
     const knee = rigBone(side < 0 ? 'LeftLeg' : 'RightLeg');
-    knee.position.y = -0.35;
+    knee.position.y = kneeHeight;
     leg.add(knee);
     knees.push(knee);
-    addBox(0.18,0.37,0.2,pants,0,-0.17,0,knee);
-    addBox(0.2,0.07,0.28,shoes,0,-0.35,0.04,knee);
-    if (outfit.footwear === 'slides') {
-      addBox(0.2,0.065,0.075,shoes,0,-0.31,0.10,knee);
-    } else {
-      addBox(0.2,0.055,0.07,shoes,0,-0.31,0.06,knee);
-      addBox(0.035,0.085,0.045,shoes,-0.085,-0.31,-0.065,knee);
-      addBox(0.035,0.085,0.045,shoes,0.085,-0.31,-0.065,knee);
+    addCloth(knee,legMaterial,[
+      [shoeBase + .079,girl ? .126 : .143,.141],[-.24,girl ? .147 : .162,.157],[.026,girl ? .144 : .162,.160]
+    ]);
+    const ankle = rigBone(side < 0 ? 'LeftFoot' : 'RightFoot');
+    ankle.position.y = shoeBase + .065;
+    knee.add(ankle);
+    ankles.push(ankle);
+    addBox(girl ? .157 : .179,.030,.245,white,0,-.050,.047,ankle);
+    addBox(girl ? .147 : .167,.065,.220,skin,0,-.004,.045,ankle);
+    addBox(girl ? .158 : .18,.045,.094,shoes,0,.026,.103,ankle);
+    if (outfit.footwear !== 'slides') {
+      addBox(girl ? .152 : .174,.048,.026,shoes,0,.005,-.055,ankle);
+      for (const edge of [-1,1]) {
+        addBox(.028,.040,.099,shoes,edge * (girl ? .067 : .075),0,-.010,ankle);
+      }
     }
     legs.push(leg);
   }
+
   const isTucked = outfit.tucked !== 'no';
-  addBox(0.49,isTucked ? 0.62 : 0.78,0.3,shirt,0,isTucked ? 1.13 : 1.04,0);
-  if (kind === 'girl' && (outfit.pants === 'skirt' || outfit.pants === 'aodai')) {
-    const length = outfit.pants === 'skirt' ? .4 : .66;
-    const hem = new THREE.Mesh(new THREE.CylinderGeometry(.24, .34, length, 8, 1), outfit.pants === 'skirt' ? pants : shirt);
-    hem.position.y = .82 - length / 2;
-    root.add(hem);
+  const shoulderWidth = girl ? .371 : .448;
+  const waist = girl ? .292 : .359;
+  const hipWidth = girl ? .376 : .382;
+  addCloth(root,pants,[[hipHeight-.075,hipWidth*.96,.220],[hipHeight+.028,hipWidth,.243],[.935,waist*.97,.226]]);
+  const shirtHem = isTucked || aoDai ? .88 : .768;
+  addCloth(root,shirt,[
+    [shirtHem,aoDai ? hipWidth : waist + .026,.235],[.949,waist,.230],
+    [1.181,girl ? .359 : .419,.268],[1.337,shoulderWidth,.245],[1.426,.189,.185]
+  ]);
+  if (skirt) {
+    addCloth(root,pants,[[.46,.433,.285],[.742,.39,.255],[.921,.30,.216]]);
+  } else if (aoDai) {
+    const material = fabricTone(shirt,.96);
+    material.side = THREE.DoubleSide;
+    for (const side of [-1,1]) {
+      fabricPanel(root,material,[[.222,.408,.151,.013],[.48,.388,.147,.014],[.867,.369,.101,.019]],side);
+    }
   }
-  if (isTucked) addBox(0.50,0.045,0.31,pants,0,0.84,0);
-  // Shorten and connect the neck to the head so it no longer looks stretched.
-  addBox(0.13,0.12,0.13,skin,0,1.49,0);
-  addCharacterHead(root, skin, kind, 1.71);
-  // Upper arms, forearms and hands; shoulders are separate pivots for walk animation.
+  if (aoDai) addBox(.146,.054,.134,shirt,0,1.433,.009);
+  else addStudentShirtDetails(addBox, shirt, shoulderWidth, girl);
+  if (isTucked && !aoDai) {
+    addCloth(root,shoes,[[.878,waist+.014,.248],[.908,waist+.011,.242]]);
+    addBox(.047,.033,.012,makeMat(0x8b8271),0,.894,.126);
+  }
+  addBox(.118,.132,.128,skin,0,1.460,0);
+  addPlayerHead(root,skin,girl,1.648);
   const arms = [];
-  for (const side of [-1, 1]) {
+  for (const side of [-1,1]) {
     const arm = rigBone(side < 0 ? 'LeftArm' : 'RightArm');
-    arm.position.set(side * 0.27,1.34,0);
+    arm.position.set(side * (shoulderWidth / 2 + .028),1.337,0);
     root.add(arm);
-    addBox(0.16,0.25,0.18,shirt,side * 0.025,-0.075,0,arm);
-    addBox(0.105,0.27,0.115,skin,side * 0.045,-0.32,0,arm);
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.065,10,8),skin);
-    hand.position.set(side * 0.045,-0.49,0.005);
-    arm.add(hand);
-    arm.rotation.z = side * -0.08;
+    const elbow = rigBone(side < 0 ? 'LeftForeArm' : 'RightForeArm');
+    elbow.position.y = -.232;
+    arm.add(elbow);
+    elbows.push(elbow);
+    const sleeveWidth = girl ? .122 : .151;
+    addCloth(arm,shirt,[
+      [aoDai ? -.251 : -.208,sleeveWidth*.85,.131],[-.069,sleeveWidth,.146],[.042,sleeveWidth*.82,.137]
+    ]);
+    if (!aoDai) {
+      addCloth(arm,skin,[[-.265,girl ? .086 : .098,.095],[-.184,girl ? .097 : .115,.108]]);
+    }
+    addCloth(elbow,aoDai ? shirt : skin,[
+      [-.234,girl ? .066 : .077,.080],[-.109,girl ? .083 : .096,.095],[.028,girl ? .091 : .103,.103]
+    ]);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(1,6,4),skin);
+    hand.scale.set(girl ? .040 : .047,.070,.038);
+    hand.position.set(0,-.260,.007);
+    elbow.add(hand);
+    arm.rotation.z = side * (girl ? .145 : .115);
     arms.push(arm);
   }
 
-  // Small school badge and the selected school bag make the uniform readable.
-  addBox(0.065,0.065,0.018,makeMat(0x9d2b25),-0.14,1.24,0.16);
-  if (outfit.bag === 'backpack') {
-    addBox(0.32,0.42,0.15,makeMat(0x8d332d),0,0.98,-0.22);
-    addBox(0.1,0.34,0.045,makeMat(0x6e2925),-0.19,1.09,0.035);
-    addBox(0.1,0.34,0.045,makeMat(0x6e2925),0.19,1.09,0.035);
-  } else {
-    const strapFront = addBox(0.04,0.62,0.022,makeMat(0x523a2a),0,1.11,0.17);
-    strapFront.rotation.z = -0.38;
-    const strapBack = addBox(0.04,0.62,0.022,makeMat(0x523a2a),0,1.11,-0.17);
-    strapBack.rotation.z = 0.38;
-    // The hip satchel protrudes from the side, so it stays visible from behind.
-    addBox(0.19,0.24,0.12,makeMat(0x8d332d),0.23,0.91,-0.20);
-    addBox(0.14,0.035,0.015,makeMat(0xc59658),0.23,0.91,-0.27);
-  }
-  addBox(0.16,0.025,0.015,white,0,1.12,0.252);
+  addStudentBag(addBox, outfit.bag, girl ? -1 : 1);
   const bodyPivot = rigBone('Spine');
   const legSet = new Set(legs);
   for (const child of [...root.children]) {
@@ -1945,7 +2224,10 @@ function makeAvatar(kind, outfit = {}) {
   root.position.set(walker.x,walker.y,walker.z);
   root.userData.legs = legs;
   root.userData.knees = knees;
-  for (const part of [bodyPivot, ...legs, ...knees, ...arms]) packCharacterPart(part);
+  root.userData.ankles = ankles;
+  root.userData.elbows = elbows;
+  root.userData.gait = { phase: 0, amount: 0, run: 0, girl, hipHeight, lowerLeg: -shoeBase - .065 };
+  for (const part of [bodyPivot, ...legs, ...knees, ...ankles, ...arms, ...elbows]) packCharacterPart(part);
   root.traverse(mesh => {
     if (!mesh.isMesh || mesh.name === 'characterFace') return;
     mesh.castShadow = mesh.receiveShadow = true;
@@ -1959,105 +2241,180 @@ const campusNpcs = [];
 const footballPlayers = [];
 let footballBall = null;
 function makeNpc(name, kind, x, z, style = {}) {
+  const footballer = kind === 'football';
+  const studentLook = kind === 'studentGirl' || kind === 'studentBoy';
+  const isPrincipal = kind === 'principal' && name !== 'Thầy giáo';
+  const isCanteen = name === 'Cô căng-tin';
+  const vendor = kind === 'xoi' || kind === 'banhmi';
   const flowerTeacher = kind === 'flowerTeacher';
+  const female = flowerTeacher || vendor || kind === 'studentGirl';
   const root = new THREE.Group();
   const mat = (color, roughness=0.42) => new THREE.MeshStandardMaterial({ color, roughness });
-  const skin=mat(kind==='principal'?0xe6c6aa:0xf0c29b), dark=mat(0x25211f), pants=mat(flowerTeacher ? 0xf6f2e7 : kind==='guard'?0x24334a:kind==='principal'?0x323943:0x17191b);
-  const shirt=mat(style.dress ?? (kind==='guard'?0x5ba8d9:kind==='football'?0xfffdf5:kind==='principal'?0xdce8ee:kind==='xoi'?0xf5f0e6:kind==='studentGirl'?0xfffdf5:kind==='studentBoy'?0xf8f7ee:0x9aaa83));
-  const apron=mat(kind==='xoi'?0xb29a6a:0x34453d);
-  const gold=mat(0xe7c36b), white=mat(0xfffaf0), shoeMat=mat(0x302b28);
+  const skin = mat(0xe9b98e);
+  const dark = mat(0x253045);
+  const pants = mat(flowerTeacher ? 0xf6efdc : vendor ? 0x564035 : 0x292e43);
+  const topColors = { guard: 0x6a98c3, football: 0xfffae9, principal: 0xa6bfd8, xoi: 0x84545b, banhmi: 0x889470 };
+  const shirt = mat(style.dress ?? (isCanteen ? 0xe3c3a4 : topColors[kind] ?? 0xf8f7ee));
+  const jacket = mat(0x2b354f);
+  const apron = mat(isCanteen ? 0x4e655c : kind === 'xoi' ? 0xd6b99e : 0x9d5542);
+  const gold = mat(0xceac64), white = mat(0xfffaf0), shoeMat = mat(0x302e30);
   const add = (geometry, material, px, py, pz, parent=root) => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(px,py,pz); parent.add(mesh); return mesh;
   };
+  const cloth = (material, sections, parent = root) => add(clothingGeometry(sections),material,0,0,0,parent);
   const box = (w,h,d,material,px,py,pz,parent=root) => add(new THREE.BoxGeometry(w,h,d),material,px,py,pz,parent);
   const softBox=(w,h,d,radius,material,px,py,pz,parent=root)=>
-    add(Math.max(w,h,d) < .35 ? new THREE.BoxGeometry(w,h,d) : new RoundedBoxGeometry(w,h,d,1,radius),material,px,py,pz,parent);
+    add(Math.min(w,h,d) < .065 ? new THREE.BoxGeometry(w,h,d) : tailoredGeometry(w,h,d,radius,.91),material,px,py,pz,parent);
   const oval=(sx,sy,sz,material,px,py,pz,parent=root)=>{
-    const mesh=add(new THREE.SphereGeometry(1,8,5),material,px,py,pz,parent);
+    const mesh=add(new THREE.SphereGeometry(1,7,4),material,px,py,pz,parent);
     mesh.scale.set(sx,sy,sz); return mesh;
   };
-  const capsule=(radius,length,material,px,py,pz,parent=root)=>add(new THREE.CapsuleGeometry(radius,length,2,7),material,px,py,pz,parent);
-  // Balanced block-figure proportions inspired by the Roblox reference.
-  softBox(flowerTeacher ? .45 : .54,0.62,0.31,0.055,shirt,0,1.04,0);
+  const shoulders = flowerTeacher ? .371 : vendor ? .431 : female ? .374 : kind === 'guard' ? .482 : .433;
+  const waist = flowerTeacher || kind === 'studentGirl' ? .291 : vendor ? .379 : kind === 'guard' ? .415 : .352;
+  const hem = isPrincipal ? .761 : footballer ? .806 : .852;
+  cloth(isPrincipal ? jacket : shirt,[
+    [hem,waist+.038,.254],[.971,waist,.236],[1.174,shoulders*.95,.276],
+    [1.322,shoulders,.251],[1.413,.204,.184]
+  ]);
   if (flowerTeacher) {
-    for (const side of [-1, 1]) {
-      const flap = softBox(.44,.73,.059,.028,shirt,0,.49,side * .155);
-      flap.rotation.x = -side * .095;
+    const panels = fabricTone(shirt,.95);
+    panels.side = THREE.DoubleSide;
+    for (const side of [-1,1]) {
+      fabricPanel(root,panels,[[.157,.412,.151,.012],[.42,.387,.154,.012],[.688,.368,.136,.015],[.942,.295,.114,.014]],side);
     }
-    box(.145,.053,.12,shirt,0,1.346,.017);
-    box(.022,.23,.011,mat(0xffe1af),.105,1.14,.153).rotation.z = -.29;
+    box(.142,.055,.123,shirt,0,1.406,.02);
+    box(.015,.171,.009,fabricTone(shirt,1.20),.076,1.236,.141).rotation.z=-.24;
   }
-  softBox(0.45,0.20,0.29,0.04,pants,0,0.65,0);
+  const hipWidth = vendor ? .410 : female ? .354 : .367;
+  cloth(pants,[[.703,hipWidth*.96,.233],[.792,hipWidth,.254],[.880,waist*.96,.221]]);
   const legs=[];
-  for(const side of [-1,1]){
-    const leg=rigBone(side < 0 ? 'LeftUpLeg' : 'RightUpLeg');
-    leg.position.set(side*0.12,0.66,0);
+  for (const side of [-1,1]) {
+    const leg = rigBone(side < 0 ? 'LeftUpLeg' : 'RightUpLeg');
+    leg.position.set(side * (vendor ? .108 : .098),.777,0);
     root.add(leg);
-    softBox(0.20,0.59,0.22,0.035,pants,0,-0.24,0,leg);
-    softBox(0.22,0.14,0.29,0.04,shoeMat,0,-0.52,0.035,leg);
+    if (footballer) {
+      cloth(pants,[[-.287,.152,.166],[-.188,.177,.191],[.061,.183,.204]],leg);
+      cloth(skin,[[-.568,.108,.129],[-.428,.124,.147],[-.268,.131,.149]],leg);
+      cloth(white,[[-.716,.118,.137],[-.530,.121,.143],[-.475,.128,.147]],leg);
+      box(.015,.247,.025,white,side * .081,-.126,.077,leg);
+    } else {
+      cloth(pants,[
+        [-.700,female ? .140 : .154,.143],[-.413,female ? .147 : .167,.155],
+        [-.138,vendor ? .181 : .170,.173],[.038,vendor ? .191 : .184,.190]
+      ],leg);
+    }
+    const shoeWidth = female ? .162 : .178;
+    softBox(shoeWidth,.074,.232,.019,shoeMat,0,-.718,.049,leg);
+    box(shoeWidth+.004,.023,.234,studentLook || footballer ? white : shoeMat,0,-.765,.048,leg);
+    if (footballer) {
+      for (const tab of [-1,1]) box(.033,.015,.032,shoeMat,tab*.049,-.773,.112,leg);
+    }
     legs.push(leg);
   }
-  // Role-specific uniform details.
-  if(kind==='principal'){
-    const pocket=mat(0xf8fbfc), button=mat(0xaebdc4);
-    box(0.12,0.08,0.025,gold,-0.16,1.18,0.17);
-    box(0.14,0.09,0.02,pocket,-0.16,0.94,0.164);
-    for(let i=0;i<3;i++) oval(0.012,0.012,0.008,button,0,1.16-i*0.12,0.164);
-  }else if(kind==='guard'){
-    box(0.11,0.08,0.025,gold,-0.16,1.15,0.17);
-    box(0.13,0.035,0.045,dark,-0.15,1.14,0.19);
-    box(0.09,0.045,0.07,gold,-0.16,1.42,0);
-    box(0.09,0.045,0.07,gold,0.16,1.42,0);
-    box(0.48,0.045,0.025,dark,0,0.77,0.15);
-    box(0.075,0.06,0.025,gold,0,0.77,0.17);
-  }else if(kind==='xoi'||kind==='banhmi'){
-    box(0.43,0.34,0.035,apron,0,1.00,0.18);
-    box(0.25,0.13,0.04,apron,0,0.85,0.20);
-    box(0.09,0.055,0.012,gold,0,0.88,0.224);
-    // Apron straps over the shoulders.
-    box(0.055,0.28,0.04,apron,-0.14,1.28,0.14).rotation.z=-0.18;
-    box(0.055,0.28,0.04,apron,0.14,1.28,0.14).rotation.z=0.18;
+  if (isPrincipal) {
+    box(.171,.433,.024,shirt,0,1.164,.142);
+    box(.233,.030,.016,dark,0,.878,.135);
+    box(.037,.031,.019,gold,0,.876,.150);
+    for (const side of [-1,1]) {
+      box(.064,.253,.031,mat(0x404a62),side * .085,1.253,.158).rotation.z = side * .43;
+      box(.094,.020,.020,jacket,side * .131,.968,.145);
+    }
+    box(.038,.038,.012,gold,.115,1.013,.155);
+  } else if (kind === 'guard') {
+    for (const side of [-1,1]) {
+      box(.099,.089,.024,shirt,side * .111,1.139,.149);
+      box(.102,.025,.025,dark,side * .111,1.172,.163);
+      box(.109,.024,.075,dark,side * .157,1.381,0);
+    }
+    box(.426,.050,.025,dark,0,.846,.134);
+    box(.072,.053,.025,gold,0,.846,.155);
+    box(.068,.103,.043,dark,.179,.878,.153);
+  } else if (vendor) {
+    apron.side = THREE.DoubleSide;
+    fabricPanel(root,apron,[[.590,.438,.155,.027],[.768,.420,.144,.031],[.966,.372,.120,.019]]);
+    box(.390,.031,.027,apron,0,.967,.128);
+    const pocket = fabricTone(apron,.91);
+    for (const side of isCanteen ? [0] : [-1,1]) {
+      box(side === 0 ? .186 : .100,.119,.024,pocket,side * .108,.751,.164);
+    }
+    box(.065,.033,.044,apron,.20,.967,-.038).rotation.z = -.27;
+  } else if (footballer) {
+    for (const side of [-1,1]) {
+      box(.091,.023,.069,dark,side * .034,1.353,.106).rotation.z = side * .47;
+    }
+  } else if (!flowerTeacher) {
+    addStudentShirtDetails(box,shirt,shoulders,female);
+    if (studentLook && name !== 'Bạn lớp trưởng') {
+      addStudentBag(box, 'crossbody', kind === 'studentGirl' ? -1 : 1);
+    }
   }
-  // Short neck and a broad cuboid head keep the toy-like silhouette in proportion.
-  softBox(0.15,0.13,0.15,0.045,skin,0,1.42,0);
-  addCharacterHead(root, skin, kind, 1.68, kind === 'principal' || name === 'Bạn lớp trưởng' || style.glasses === true, style.hair);
-  if (['football', 'studentBoy', 'studentGirl'].includes(kind)) {
-    const badgeColor = mat(kind === 'studentGirl' ? 0xa64f77 : 0x3c6e8a);
-    softBox(0.09,0.10,0.025,0.018,badgeColor,-0.16,1.13,0.17);
-    box(0.045,0.04,0.012,white,-0.16,1.13,0.19);
-  }
+  softBox(.126,.14,.122,.024,skin,0,1.426,0);
+  let portrait = campusPortraits[kind];
+  if (flowerTeacher) portrait = campusPortraits[style.hair] ?? campusPortraits.loose;
+  if (isCanteen) portrait = campusPortraits.canteen;
+  if (kind === 'principal' && !isPrincipal) portrait = campusPortraits.teacher;
+  if (name === 'Bạn lớp trưởng') portrait = campusPortraits.monitor;
+  addPlayerHead(root, skin, Boolean(portrait.girl), 1.638, portrait);
   const arms=[];
   for (const side of [-1,1]) {
-    const arm=rigBone(side < 0 ? 'LeftArm' : 'RightArm'); arm.position.set(side * (flowerTeacher ? .275 : .34),1.27,0); root.add(arm);
-    softBox(0.20,0.36,0.22,0.04,shirt,side*0.025,-0.08,0,arm);
-    const forearm=softBox(0.17,0.32,0.19,0.035,flowerTeacher ? shirt : skin,side*0.035,-0.39,0.015,arm);
-    const palm=softBox(0.19,0.18,0.17,0.035,skin,side*0.045,-0.62,0.025,arm);
-
-    arm.userData.forearm=forearm; arm.userData.palm=palm;
+    const arm = rigBone(side < 0 ? 'LeftArm' : 'RightArm');
+    arm.position.set(side * (shoulders / 2 + .035),1.326,0);
+    root.add(arm);
+    const teacher = kind === 'principal' && !isPrincipal;
+    const longSleeve = flowerTeacher || isPrincipal;
+    const sleeveWidth = female ? .126 : kind === 'guard' ? .161 : .145;
+    const sleeveEnd = longSleeve ? -.40 : teacher ? -.256 : -.190;
+    cloth(isPrincipal ? jacket : shirt,[
+      [sleeveEnd,sleeveWidth*.79,.116],[-.064,sleeveWidth,.157],[.041,sleeveWidth*.78,.136]
+    ],arm);
+    if (teacher) box(.132,.032,.135,fabricTone(shirt,.83),0,-.243,0,arm);
+    if (!longSleeve) {
+      cloth(skin,[[-.422,.077,.083],[-.326,.094,.096],[sleeveEnd+.021,sleeveWidth*.68,.112]],arm);
+    }
+    oval(female ? .041 : .048,.066,.039,skin,0,-.461,.017,arm);
+    if (footballer) {
+      box(.032,.123,.020,dark,side * .044,-.045,.071,arm);
+      box(.124,.025,.119,dark,0,-.182,0,arm);
+    }
+    arm.rotation.z = (female ? .135 : .093) * side;
     arms.push(arm);
-  }
-  if (kind === 'guard') {
-    box(.06,.12,.035,gold,.26,.71,.2);
-    box(.035,.1,.035,mat(0x858687),.2,1.82,-.06);
   }
   let lessonBook;
   if (flowerTeacher) {
+    arms[0].rotation.x = -.48;
     lessonBook = new THREE.Group();
     arms[0].add(lessonBook);
-    box(.245,.305,.054,mat(style.book),-.035,-.547,.171,lessonBook);
-    box(.211,.264,.056,white,-.035,-.547,.169,lessonBook);
-    box(.251,.311,.017,mat(style.book),-.035,-.547,.212,lessonBook);
+    box(.245,.305,.054,mat(style.book),-.035,-.375,.171,lessonBook);
+    box(.211,.264,.056,white,-.035,-.375,.169,lessonBook);
+    box(.251,.311,.017,mat(style.book),-.035,-.375,.212,lessonBook);
     packCharacterPart(lessonBook);
   }
   if (name === 'Thầy giáo') {
-    box(.23,.29,.055,mat(0x445d55),.035,-.58,.13,arms[1]);
-    root.scale.y = 1.12;
+    box(.208,.232,.050,mat(0x644437),-.018,-.406,.093,arms[1]);
+    root.scale.y = 1.025;
   }
-  if (name === 'Cô căng-tin') root.scale.x = 1.13;
+  if (isCanteen) root.scale.set(1.03,.965,1.06);
+  if (!isCanteen && kind === 'xoi') root.scale.set(1.04,.925,1.07);
+  if (kind === 'banhmi') root.scale.set(1,.968,1.04);
+  if (kind === 'guard') root.scale.set(1.02,1.015,1.03);
   if (name === 'Bạn lớp trưởng') {
-    box(.42,.025,.022,mat(0x4e728b),0,.94,.172);
-    box(.23,.29,.045,mat(0xa36f42),.035,-.54,.16,arms[1]);
+    box(.183,.222,.041,mat(0x314364),-.021,-.407,.092,arms[1]);
+    box(.006,.207,.044,white,-.102,-.407,.092,arms[1]);
+  }
+  if (vendor) {
+    const offer = arms[1];
+    if (isCanteen) {
+      box(.26,.026,.16,mat(0x69635a),-.067,-.49,.091,offer);
+      oval(.064,.033,.053,white,-.091,-.468,.089,offer);
+      oval(.044,.009,.036,mat(0xc3a166),-.091,-.439,.089,offer);
+    } else if (kind === 'xoi') {
+      softBox(.133,.119,.103,.016,mat(0x525d36),-.025,-.48,.084,offer);
+      box(.141,.016,.013,mat(0xc9aa73),-.025,-.477,.14,offer);
+    } else {
+      oval(.049,.125,.046,mat(0xd39348),-.021,-.502,.096,offer).rotation.z = -.24;
+      for (const y of [-.55,-.50,-.45]) box(.054,.011,.010,mat(0xf2cc83),-.02,y,.139,offer).rotation.z = -.42;
+    }
   }
   const bodyPivot=rigBone('Spine');
   const legSet=new Set(legs);
@@ -2681,7 +3038,13 @@ function setRemotePosition(remote, position) {
     remote.parkingSlot = seat.slot;
     remote.jumpStartedAt = 0;
   } else {
-    remote.target.set(Number(position.x) || 0, Number(position.y) || 0, Number(position.z) || 0);
+    const nextX = Number(position.x) || 0, nextZ = Number(position.z) || 0;
+    const now = performance.now();
+    const seconds = (now - (remote.gaitPacketAt ?? now)) / 1000;
+    const distance = Math.hypot(nextX - remote.target.x,nextZ - remote.target.z);
+    remote.gaitSpeed = seconds >= .05 && seconds < .65 && distance < 5 ? distance / seconds : 0;
+    remote.gaitPacketAt = now;
+    remote.target.set(nextX, Number(position.y) || 0, nextZ);
     remote.targetYaw = Number(position.yaw) || 0;
   }
   remote.deskPose = seat ? 0 : Number(position.deskPose) || 0;
@@ -2703,7 +3066,7 @@ function addRemotePlayer(data) {
   const remoteProfile=data.profile||{};
   const target=new THREE.Vector3();
   const root=makeAvatar(remoteProfile.gender==='girl'?'girl':'boy',remoteProfile.outfit||{});
-  root.userData.roomWalkPhase=Math.random()*Math.PI*2;
+  root.userData.gait.phase = Math.random();
   scene.add(root);
   const nameTag=document.createElement('div');
   nameTag.className='npc-name-tag remote-player-tag';
@@ -2914,23 +3277,20 @@ function updateRemotePlayers(dt,time) {
     const targetAngle=remote.targetYaw+Math.PI;
     const angleDelta=Math.atan2(Math.sin(targetAngle-remote.root.rotation.y),Math.cos(targetAngle-remote.root.rotation.y));
     remote.root.rotation.y+=angleDelta*alpha;
-    const moving=remote.root.position.distanceToSquared(remote.target)>0.015;
-    remote.root.userData.roomWalkPhase+=dt*(moving?8:0);
-    const swing=moving?Math.sin(remote.root.userData.roomWalkPhase)*0.42:0;
+    const remaining = Math.hypot(remote.root.position.x-remote.target.x,remote.root.position.z-remote.target.z);
     remote.renderDeskPose+=(remote.deskPose-remote.renderDeskPose)*alpha;
     remote.renderParkingPose+=(Number(Boolean(remote.parkingSeat))-remote.renderParkingPose)*alpha;
     if (remote.renderParkingPose >= .02) {
+      settlePlayerGait(remote.root);
       setParkingPose(remote.root, remote.renderParkingPose, remote.parkingSlot);
-    } else {
+    } else if (remote.renderDeskPose >= .02) {
+      settlePlayerGait(remote.root);
       setDeskPose(remote.root, remote.renderDeskPose);
-    }
-    if(remote.renderDeskPose<.02 && remote.renderParkingPose<.02){
-      remote.root.userData.legs[0].rotation.x=swing;
-      remote.root.userData.legs[1].rotation.x=-swing;
-      if(remote.root.userData.arms){
-        remote.root.userData.arms[0].rotation.x=-swing*0.6;
-        remote.root.userData.arms[1].rotation.x=swing*0.6;
-      }
+    } else {
+      const currentPacket = bubbleNow - (remote.gaitPacketAt ?? 0) < 370;
+      const speed = currentPacket ? Math.min(remote.gaitSpeed || 0,remaining * 22) : 0;
+      const offset = animatePlayerGait(remote.root,dt,speed,remote.gaitSpeed > 6.4,!remote.jumpStartedAt);
+      remote.root.position.y += offset;
     }
     const anchor=projectedLabel.copy(remote.root.position).setY(remote.root.position.y + 2.12).project(camera);
     const onScreen=anchor.z>-1&&anchor.z<1&&anchor.x>-1.15&&anchor.x<1.15&&anchor.y>-1.1&&anchor.y<1.1;
@@ -3030,29 +3390,74 @@ function uniformViolations(outfit) {
   return violations;
 }
 
+let characterPreview;
+let previewFromBack = false;
+
+function renderCharacterPreview(gender, outfit) {
+  const canvas = $('#characterPreview');
+  if (canvas.hidden) return;
+  if (!characterPreview) {
+    let viewRenderer;
+    try {
+      viewRenderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
+    } catch {
+      canvas.hidden = true;
+      $('#rotateCharacter').hidden = true;
+      $('#characterPreviewFallback').hidden = false;
+      return;
+    }
+    viewRenderer.setSize(canvas.width, canvas.height, false);
+    const modelScene = new THREE.Scene();
+    modelScene.add(new THREE.HemisphereLight(0xfff6e8, 0xb7c4b5, 2.15));
+    const keyLight = new THREE.DirectionalLight(0xfff7eb, 2);
+    keyLight.position.set(2, 4, 4);
+    modelScene.add(keyLight);
+    const viewCamera = new THREE.OrthographicCamera(-.94, .94, 1.045, -1.045, .1, 12);
+    viewCamera.position.set(0, 1.15, 5);
+    viewCamera.lookAt(0, .98, 0);
+    characterPreview = { viewRenderer, modelScene, viewCamera, model: null, key: '' };
+  }
+  const { viewRenderer, modelScene, viewCamera } = characterPreview;
+  const key = JSON.stringify([gender, outfit]);
+  if (key !== characterPreview.key) {
+    const previous = characterPreview.model;
+    if (previous) {
+      previous.removeFromParent();
+      previous.traverse(part => {
+        if (!part.isMesh || part.name === 'characterFace') return;
+        part.geometry.dispose();
+        if (part.material !== packedCharacterMaterial) part.material.dispose();
+      });
+    }
+    characterPreview.model = makeAvatar(gender, outfit);
+    characterPreview.model.position.set(0, 0, 0);
+    characterPreview.key = key;
+    modelScene.add(characterPreview.model);
+  }
+  characterPreview.model.rotation.y = previewFromBack ? Math.PI + .18 : .18;
+  viewRenderer.render(modelScene, viewCamera);
+}
+
 function updateUniformPreview() {
+  const gender = $('#gender').value;
   const outfit = readUniformChoice();
   const violations = uniformViolations(outfit);
-  const preview = $('#uniformPreview');
-  preview.classList.toggle('is-invalid', violations.length > 0);
+  $('#uniformPreview').classList.toggle('is-invalid', Boolean(violations.length));
   $('#uniformPreviewTitle').textContent = violations.length ? 'Chưa đúng đồng phục' : 'Đồng phục tiêu chuẩn';
+  const bottoms = { aodai: 'Áo dài trắng', skirt: 'Sơ mi trắng · chân váy đen' };
   $('#uniformPreviewCaption').textContent = violations.length
-    ? `Cần sửa: ${violations.join(' · ')}`
-    : 'Sơ mi trắng · sơ vin · quần đen · cặp chéo · dép quai hậu';
-  $('#previewShirt').style.fill = outfit.shirt === 'white' ? '#fffdf6' : '#70b9df';
-  $('#previewArms').style.stroke = outfit.shirt === 'white' ? '#fffdf6' : '#70b9df';
-  $('#previewPants').style.fill = outfit.pants === 'blue' ? '#49688d' : '#171717';
-  for (const option of document.querySelectorAll('#pants [data-girl]')) option.hidden = $('#gender').value !== 'girl';
-  $('#previewShirt').setAttribute('d', outfit.tucked === 'no'
-    ? 'M77 61h34l13 10-8 19-7-4v38H76V86l-7 4-8-19Z'
-    : 'M77 61h34l13 10-8 19-7-4v25H76V86l-7 4-8-19Z');
-  $('#previewUntuckedHem').setAttribute('d', outfit.tucked === 'no' ? 'M76 122h33' : 'M76 109h33');
-  $('#previewBagCrossbody').setAttribute('display', outfit.bag === 'crossbody' ? 'inline' : 'none');
-  $('#previewBagBackpack').setAttribute('display', outfit.bag === 'backpack' ? 'inline' : 'none');
-  $('#previewShoesStrap').setAttribute('display', outfit.footwear === 'strap' ? 'inline' : 'none');
-  $('#previewShoesSlides').setAttribute('display', outfit.footwear === 'slides' ? 'inline' : 'none');
-  $('#previewGirlHair').setAttribute('display', $('#gender').value === 'girl' ? 'inline' : 'none');
+    ? 'Cần sửa đồng phục trong phần tùy chỉnh.'
+    : (bottoms[outfit.pants] ?? 'Sơ mi trắng · sơ vin · quần đen') + ' · cặp chéo · dép quai hậu';
+  for (const option of document.querySelectorAll('#pants [data-girl]')) option.hidden = gender !== 'girl';
+  renderCharacterPreview(gender, outfit);
 }
+
+$('#rotateCharacter').addEventListener('click', event => {
+  previewFromBack = !previewFromBack;
+  event.currentTarget.setAttribute('aria-pressed', String(previewFromBack));
+  event.currentTarget.textContent = previewFromBack ? 'Xem mặt trước' : 'Xem mặt sau';
+  renderCharacterPreview($('#gender').value, readUniformChoice());
+});
 
 function setProfile(p) {
   profile = p;
@@ -3114,6 +3519,11 @@ campusLoader.load(
       try { return work(); }
       catch (error) { featureErrors.push({ name, error: String(error?.message ?? error) }); console.error(`[Campus] ${name}`, error); return null; }
     };
+    const bakedStairs = campus.userData.classroomStairsBaked
+      || [...campus.children].some(object => object.name.endsWith("_galleryAttachment"));
+    if (!bakedStairs) startFeature('classroom stairs', () => relocateClassroomStairs(campus));
+    if (!campus.userData.galleryLinksBaked) startFeature('gallery links', () => connectClassroomGalleries(campus));
+    if (!campus.userData.schoolClassSignsBaked) startFeature('classroom signs', () => updateSchoolClassSigns(campus));
     startFeature('classroom anchors', () => activities.classrooms.prepare(campus));
     startFeature('colliders', () => buildCampusColliders(campus));
     startFeature('night lighting', () => createCampusLampLights(campus));
@@ -3131,6 +3541,7 @@ campusLoader.load(
     startFeature('campus props', () => instanceCampusProps(campus));
     // Capture the named fountain anchors before static batching detaches their meshes.
     startFeature('fountain', () => createFountainEffect(campus));
+    fallingLeaves = startFeature('falling leaves', () => createFallingLeaves(campus));
     startFeature('static batching', () => batchCampusMeshes(campus));
     startFeature('visibility optimisation', () => optimiseCampusVisibility(campus));
     startFeature('daylight casters', () => collectClearDayCasters(campus));
@@ -3173,8 +3584,10 @@ $('#profileForm').addEventListener('submit', event => {
     error.hidden = false;
     return;
   }
-  if (!/^\d{1,2}[A-D]\d{1,2}$/.test(className)) {
-    error.textContent = 'Tên lớp cần theo dạng như 12A1.';
+  const isAlumni = $('#visitorRole').value === 'alumni';
+  if (isAlumni ? !/^\d{1,2}[A-D]\d{1,2}$/.test(className) : !isCurrentSchoolClass(className)) {
+    error.textContent = isAlumni ? 'Nhập tên lớp theo dạng 12A1.'
+      : 'Chọn lớp trong các dãy 10C1–10C10, 11B1–11B11 hoặc 12A1–12A9.';
     error.hidden = false;
     return;
   }
@@ -3355,8 +3768,84 @@ menuItems.addEventListener('click', event => {
   }
 });
 
+// The planted foot travels back while the other foot lifts and swings forward.
+const strideProfiles = {
+  boy: { walk: .29, run: .49, walkRate: 1.44, runRate: 1.91, swing: .39, sway: .043, armRest: .115, lean: .225 },
+  girl: { walk: .254, run: .435, walkRate: 1.58, runRate: 2.04, swing: .33, sway: .052, armRest: .145, lean: .187 }
+};
+
+function settlePlayerGait(root) {
+  const { gait, ankles, elbows, arms, bodyPivot } = root.userData;
+  gait.amount = 0;
+  gait.run = 0;
+  bodyPivot.rotation.y = bodyPivot.rotation.z = 0;
+  bodyPivot.position.x = 0;
+  for (let i = 0; i < 2; i++) {
+    ankles[i].rotation.x = elbows[i].rotation.x = 0;
+    arms[i].rotation.z = (i ? 1 : -1) * strideProfiles[gait.girl ? 'girl' : 'boy'].armRest;
+  }
+}
+
+function animatePlayerGait(root, dt, speed, running, grounded) {
+  const data = root.userData;
+  const { gait, bodyPivot } = data;
+  const profile = strideProfiles[gait.girl ? 'girl' : 'boy'];
+  const blend = 1 - Math.exp(-dt * 13);
+  const strength = grounded ? THREE.MathUtils.smoothstep(speed,.05,2.3) : 0;
+  gait.amount += (strength - gait.amount) * blend;
+  gait.run += ((running && speed > .15 ? 1 : 0) - gait.run) * blend;
+
+  const amount = gait.amount, run = gait.run;
+  const cadence = THREE.MathUtils.lerp(profile.walkRate,profile.runRate,run);
+  if (grounded) gait.phase = (gait.phase + dt * cadence * Math.min(1,speed / 3.2)) % 1;
+  const phaseAngle = gait.phase * Math.PI * 2;
+  const rhythm = Math.sin(phaseAngle);
+  const stance = THREE.MathUtils.lerp(.62,.46,run);
+  const stride = THREE.MathUtils.lerp(profile.walk,profile.run,run) * amount;
+  const lift = THREE.MathUtils.lerp(.100,.246,run) * amount;
+  const contact = Math.abs(Math.cos(phaseAngle));
+  const drop = THREE.MathUtils.lerp(.016 + .047 * contact,.035 + .136 * contact ** 2,run);
+  const vertical = -drop * amount;
+  const hipToAnkle = gait.hipHeight - .065 + vertical;
+  const upper = .385, lower = gait.lowerLeg;
+  const occupiedHand = data.campusProp || data.flowerBouquet;
+  bodyPivot.rotation.x = grounded ? THREE.MathUtils.lerp(.048,profile.lean,run) * amount : .08;
+  bodyPivot.rotation.y = grounded ? rhythm * (.065 + run * .055) * amount : 0;
+  bodyPivot.rotation.z = grounded ? -rhythm * profile.sway * amount : 0;
+  bodyPivot.position.x = grounded ? rhythm * profile.sway * .28 * amount : 0;
+  for (let index = 0; index < 2; index++) {
+    const cycle = (gait.phase + index * .5) % 1;
+    const inStance = cycle < stance;
+    const travel = inStance ? cycle / stance : (cycle - stance) / (1 - stance);
+    const forward = inStance ? stride * (1 - 2 * travel) : stride * (-1 + 2 * travel * travel * (3 - 2 * travel));
+    const toe = (inStance ? Math.max(0,(travel - .83) / .17) : 1 - travel) * .14 * amount;
+    const footHeight = Math.sin(toe) * .166 + (inStance ? 0 : lift * Math.sin(Math.PI * travel));
+    const down = hipToAnkle - footHeight;
+    const reach = Math.min(upper + lower, Math.hypot(forward,down));
+    const knee = Math.acos(THREE.MathUtils.clamp((reach * reach - upper * upper - lower * lower) / (2 * upper * lower),-1,1));
+    const hip = -Math.atan2(forward,down) - Math.atan2(lower * Math.sin(knee),upper + lower * Math.cos(knee));
+    const sign = index ? 1 : -1;
+    data.legs[index].rotation.x = grounded ? hip : (index ? .22 : -.31);
+    data.knees[index].rotation.x = grounded ? knee : (index ? .44 : .69);
+    data.ankles[index].rotation.x = grounded ? -hip - knee + toe : -.17;
+    const armswing = -sign * Math.cos(phaseAngle - .20) * (profile.swing + .18 * run) * amount;
+    data.arms[index].rotation.x = grounded ? armswing - .16 * run * amount : -.27;
+    data.arms[index].rotation.z = sign * (profile.armRest - .066 * run * amount);
+    data.elbows[index].rotation.x = occupiedHand && index === 1 ? 0
+      : grounded ? -.11 - (.14 + .69 * run) * amount : -.44;
+  }
+  return grounded ? vertical : 0;
+}
+
 function movePlayer(dt, time) {
-  if (!started || !avatar || presence.open || campusMap.blocking || activities.blocksMovement) return;
+  if (!started || !avatar) return;
+  if (presence.open || campusMap.blocking || activities.blocksMovement) {
+    if (avatar.userData.gait.amount > .001) {
+      settlePlayerGait(avatar);
+      avatar.userData.bodyPivot.rotation.x = 0;
+    }
+    return;
+  }
   const previousFeetY = walker.y;
   if (!walker.onGround) {
     walker.y += walker.velocityY * dt;
@@ -3369,6 +3858,7 @@ function movePlayer(dt, time) {
   const greeting = playerGreetingStart!==null && time-playerGreetingStart<1.8;
   const moving = !greeting && Math.hypot(forwardInput,sideInput) > 0;
   const running = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  let groundDistance = 0;
   if (moving) {
     const mag = Math.max(1, Math.hypot(forwardInput,sideInput));
     forwardInput /= mag;
@@ -3382,13 +3872,7 @@ function movePlayer(dt, time) {
     const fromX = walker.x;
     const fromZ = walker.z;
     moveWithCollision(dx, dz);
-    if (walker.onGround) {
-      stepDistance += Math.hypot(walker.x - fromX, walker.z - fromZ);
-      if (stepDistance >= (running ? 1.35 : .86)) {
-        stepDistance = 0;
-        sound.effect('step');
-      }
-    }
+    groundDistance = Math.hypot(walker.x - fromX, walker.z - fromZ);
     if (!introducedByGuard && wasOutsideGate && walker.z < -3.2 && walker.x > 3 && walker.x < 12 && walker.y < 2) {
       introducedByGuard = true;
       activities.talk('guard');
@@ -3412,21 +3896,121 @@ function movePlayer(dt, time) {
     walker.onGround = false;
   }
 
-  avatar.position.set(walker.x,walker.y,walker.z);
+  const step = Math.floor(avatar.userData.gait.phase * 2);
+  const offset = animatePlayerGait(avatar,dt,groundDistance / Math.max(dt,.001),running,walker.onGround);
+  const gait = avatar.userData.gait;
+  if (walker.onGround && groundDistance > .006 && gait.amount > .4 && Math.floor(gait.phase * 2) !== step) sound.effect('step');
+  avatar.position.set(walker.x,walker.y + offset,walker.z);
   avatar.rotation.y = walker.yaw + Math.PI;
-  const swing = moving ? Math.sin(time* (running ? 11 : 8)) * 0.48 : 0;
-  const legSwing = walker.onGround ? swing : 0.35;
-  avatar.userData.legs[0].rotation.x = legSwing;
-  avatar.userData.legs[1].rotation.x = -legSwing;
-  avatar.userData.knees.forEach(knee => { knee.rotation.x = 0; });
-  if (avatar.userData.arms) {
-    const armSwing = walker.onGround ? swing * 0.62 : 0.12;
-    avatar.userData.arms[0].rotation.x = -armSwing;
-    avatar.userData.arms[1].rotation.x = armSwing;
-  }
+
 }
 
 const clock = new THREE.Clock();
+const reduceLeafMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let fallingLeaves;
+
+function createFallingLeaves(campus) {
+  const sources = [];
+  const bounds = new THREE.Box3();
+  const center = new THREE.Vector3();
+  campus.traverse(object => {
+    if (!/cutout[ _]+canopy/i.test(object.name) || /areca|palm|cau_/i.test(object.name)) return;
+    bounds.setFromObject(object);
+    if (bounds.isEmpty()) return;
+    bounds.getCenter(center);
+    if (sources.some(tree => Math.hypot(tree.x - center.x, tree.z - center.z) < 1.5)) return;
+    sources.push({
+      x: center.x, z: center.z, height: THREE.MathUtils.clamp(bounds.min.y + 1.5, 3.5, 8.8),
+      radius: THREE.MathUtils.clamp((bounds.max.x - bounds.min.x) * .29, 1.2, 4.3)
+    });
+  });
+  if (!sources.length) return null;
+
+  // A shallow fold through the middle catches the eye when a leaf rolls.
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, -.11, 0, -.062, -.041, 0, -.073, .028, 0, -.044, .081, 0,
+    0, .13, 0, .048, .075, 0, .066, .018, 0, .052, -.052, 0, 0, .013, .025
+  ], 3));
+  const indices = [];
+  for (let edge = 0; edge < 8; edge++) indices.push(8, (edge + 1) % 8, edge);
+  geometry.setIndex(indices);
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const capacity = mobile ? 42 : 86;
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+  mesh.name = 'Falling leaves';
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  const palette = [0xc79645, 0xb16b35, 0xb6a450, 0x83954e, 0xac5836];
+  const particles = Array.from({ length: capacity }, (_, index) => {
+    mesh.setColorAt(index, new THREE.Color(palette[index % palette.length]));
+    return { y: 0 };
+  });
+  scene.add(mesh);
+  return { sources, mesh, material, particles, nearest: [], nextSearch: 0, transform: new THREE.Object3D(), active: false };
+}
+
+function animateFallingLeaves(dt, time) {
+  if (!fallingLeaves) return;
+  const effect = fallingLeaves;
+  const enabled = started && !reduceLeafMotion.matches && !activities.insideClassroom;
+  if (!enabled) {
+    effect.mesh.visible = false;
+    if (effect.active) {
+      effect.active = false;
+      effect.nextSearch = 0;
+      for (const particle of effect.particles) particle.y = 0;
+    }
+    return;
+  }
+  effect.active = true;
+  if (time >= effect.nextSearch) {
+    effect.nextSearch = time + .5;
+    const distance = tree => (tree.x - camera.position.x) ** 2 + (tree.z - camera.position.z) ** 2;
+    effect.nearest = effect.sources.filter(tree => distance(tree) < 43 ** 2)
+      .sort((first, second) => distance(first) - distance(second)).slice(0, mobile ? 4 : 7);
+  }
+  effect.mesh.visible = effect.nearest.length > 0;
+  if (!effect.mesh.visible) return;
+
+  const wind = .38 + Math.min(environment.windSpeed, 32) * .038;
+  const gust = wind * (.88 + .28 * Math.sin(time * .66));
+  const leafCount = Math.min(effect.particles.length, effect.nearest.length * (mobile ? 11 : 16));
+  effect.material.color.setHex(currentDay.night ? 0xa9a7a3 : 0xffffff);
+  effect.mesh.count = leafCount;
+  for (let index = 0; index < leafCount; index++) {
+    const leaf = effect.particles[index];
+    if (leaf.y <= .42 || Math.hypot(leaf.x - camera.position.x, leaf.z - camera.position.z) > 52) {
+      const tree = effect.nearest[index % effect.nearest.length];
+      const angle = Math.random() * Math.PI * 2;
+      const spread = Math.sqrt(Math.random()) * tree.radius;
+      Object.assign(leaf, {
+        x: tree.x + Math.cos(angle) * spread,
+        y: .6 + (tree.height - .6) * (.25 + Math.random() * .75),
+        z: tree.z + Math.sin(angle) * spread,
+        phase: Math.random() * Math.PI * 2,
+        speed: .54 + Math.random() * .64,
+        spin: (.7 + Math.random() * 1.6) * (index % 2 ? 1 : -1),
+        size: .62 + Math.random() * .47,
+        age: 0
+      });
+    }
+    leaf.age += dt;
+    const flutter = time * 2.35 + leaf.phase;
+    leaf.x += dt * (gust + Math.sin(flutter) * .40);
+    leaf.y -= dt * leaf.speed * (1 + .23 * Math.cos(flutter));
+    leaf.z += dt * (.22 * wind + .34 * Math.cos(flutter * .83));
+    const transform = effect.transform;
+    transform.position.set(leaf.x, leaf.y, leaf.z);
+    transform.rotation.set(leaf.phase + leaf.age * leaf.spin, flutter * .65, Math.cos(flutter) * .86);
+    transform.scale.setScalar(Math.max(.001, leaf.size * Math.min(1, leaf.age * 4, (leaf.y - .42) * 4)));
+    transform.updateMatrix();
+    effect.mesh.setMatrixAt(index, transform.matrix);
+  }
+  effect.mesh.instanceMatrix.needsUpdate = true;
+}
+
 function animateClouds(time) {
   for (const cloud of cloudClusters) {
     if (!cloud.group.visible) continue;
@@ -3464,6 +4048,7 @@ renderer.setAnimationLoop(() => {
   }
   activities.update(dt, clock.elapsedTime, started);
   camera.updateMatrixWorld();
+  animateFallingLeaves(dt, clock.elapsedTime);
   lighting.frame(performance.now());
   scene.fog.density = campusFogDensity * (started ? cameraController.fogFactor : 1);
   traffic.update(dt, currentDay.night, started);
