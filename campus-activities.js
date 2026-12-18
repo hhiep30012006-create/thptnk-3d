@@ -285,9 +285,12 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
   function buildClassroom() {
     const origin = vector(-11.54, 30, -77);
     const interior = new THREE.Group();
+    interior.name = 'C1 practice room';
     interior.position.copy(origin);
+    // The practice room is separate from the outdoor campus view.
+    interior.visible = false;
     scene.add(interior);
-    room = { origin };
+    room = { origin, interior };
     mesh(interior, [10, .25, 12], vector(0, -.125, 0), 0xd6bda3);
     mesh(interior, [10, .2, 12], vector(0, 3.9, 0), 0xe4ded2);
     mesh(interior, [10, 3.9, .18], vector(0, 1.95, -6), 0xdad3be);
@@ -363,6 +366,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
 
   function teleport(point, yaw, classroom) {
     indoors = classroom;
+    if (room) room.interior.visible = indoors;
     if (roomFill) roomFill.visible = indoors;
     if (light) light.visible = indoors && lightOn;
     Object.assign(walker, { x: point.x, y: point.y, z: point.z, yaw, velocityY: 0, onGround: true });
