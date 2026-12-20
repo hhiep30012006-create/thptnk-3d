@@ -9,6 +9,7 @@ import { createFlowerBouquet } from './campus-flowers.js';
 import { addTeachersDayBanner, teachersDayBackdropName } from './campus-banner.js';
 import { createCampusTraffic } from './campus-traffic.js';
 import { createCampusMap } from './campus-map.js';
+import { createFestival } from './assets/festival.js';
 import { CameraController, CameraMode, CAMERA_VIEWS, createCameraProbe } from './campus-camera.js';
 import { createMorningSunbeams, createMorningStructureShadows } from './campus-morning-light.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -302,7 +303,7 @@ function buildSummerCloudWisps() {
 const summerCloudMaterial = buildSummerCloudWisps();
 
 // Campus weather is descriptive; the player's device clock selects lighting.
-const SCHOOL_WEATHER_URL = 'https://api.open-meteo.com/v1/forecast?latitude=20.69795&longitude=106.46866&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,weather_code,cloud_cover,wind_speed_10m&timezone=Asia%2FHo_Chi_Minh';
+const SCHOOL_WEATHER_URL = 'https://api.open-meteo.com/v1/forecast?latitude=20.6978014&longitude=106.4686006&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,weather_code,cloud_cover,wind_speed_10m&timezone=Asia%2FHo_Chi_Minh';
 const environmentStatus = $('#environmentStatus');
 const mobileEnvironmentClock = $('#mobileEnvironmentClock');
 const environment = { cloudCover: 0, weatherCode: 0, temperature: null, rain: 0, windSpeed: 0, updatedAt: null, unavailable: false };
@@ -746,6 +747,22 @@ const cameraController = new CameraController({
   }
 });
 for (const button of cameraButtons) button.addEventListener('click', () => cameraController.cycleMode());
+const festival = createFestival({
+  scene, camera, controller:cameraController, sound, profile:()=>profile, player:()=>avatar,
+  team:()=>footballPlayers, ball:()=>footballBall, reset:resetPlayerInput, notice:showToast,
+  animate:animatePlayerGait, settle:settlePlayerGait, ambient:ambientLight, hideChat:closeChatPanel,
+  collides:collidesAt, floor:findWalkSurface,
+  canStart() {
+    if (!started || campusMap.blocking || presence.open || document.querySelector('dialog[open]')) return false;
+    if (activities.blocksMovement || activities.insideClassroom || !walker.onGround) {
+      showToast('Ra sân và đứng trên mặt đất để vào hội nhé.');
+      return false;
+    }
+    activities.horseDialogue.dismiss();
+    closeMobileMenu();
+    return true;
+  }
+});
 const traffic = createCampusTraffic({
   scene, walker, sound,
   qualifies: () => activities.trafficWarningActive && !campusMap.blocking && !activities.blocksMovement && !activities.insideClassroom,
@@ -3602,6 +3619,7 @@ campusLoader.load(
     startFeature('daylight casters', () => collectClearDayCasters(campus));
     dracoLoader.dispose();
     startFeature('NPCs', createCampusNpcs);
+    startFeature('festival', () => activities.registerFestival(festival.init(), festival.open));
     const startSurface = findWalkSurface(walker.x, walker.z, walker.y);
     if (startSurface !== null) walker.y = startSurface;
     campusLoaded = true;
@@ -3720,6 +3738,7 @@ for (const id of ['shirt','tucked','pants','bag','footwear','gender']) {
 
 $('#mapBtn').addEventListener('click', () => campusMap.toggle());
 $('#editBtn').addEventListener('click', () => {
+  if (festival.active) festival.leave();
   resetPlayerInput();
   started = false;
   campusMap.stop();
@@ -3747,9 +3766,15 @@ $('#editBtn').addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', event => {
+  if (festival.active) return;
   if (event.code === 'Escape') cameraController.cancelLook();
   if (presence.open) return;
   if (event.target instanceof HTMLElement && event.target.closest('input, select, textarea, [contenteditable]:not([contenteditable="false"])')) return;
+  if (event.code === 'KeyH' && started && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.preventDefault();
+    festival.open();
+    return;
+  }
   if (event.code === 'KeyM' && started && !event.repeat) {
     event.preventDefault();
     campusMap.toggle();
@@ -3895,7 +3920,7 @@ function animatePlayerGait(root, dt, speed, running, grounded) {
 
 function movePlayer(dt, time) {
   if (!started || !avatar) return;
-  if (presence.open || campusMap.blocking || activities.blocksMovement) {
+  if (festival.active || presence.open || campusMap.blocking || activities.blocksMovement) {
     if (avatar.userData.gait.amount > .001) {
       settlePlayerGait(avatar);
       avatar.userData.bodyPivot.rotation.x = 0;
@@ -4086,6 +4111,17 @@ renderer.setAnimationLoop(() => {
   const elapsed = clock.getDelta();
   const dt = Math.min(elapsed, .1);
   adjustRenderScale(elapsed);
+  if (festival.playing) {
+    // Challenge poses are local. The network keeps the player's campus coordinates.
+    updateRoomNetwork(dt);
+    festival.paint(dt);
+    camera.updateMatrixWorld();
+    viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    cameraFrustum.setFromProjectionMatrix(viewProjection);
+    updateCampusVisibility();
+    renderer.render(scene,camera);
+    return;
+  }
   // Short physics steps keep movement and collision stable on slower frames.
   if (dt > .05) {
     movePlayer(dt / 2, clock.elapsedTime);

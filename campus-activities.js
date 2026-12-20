@@ -299,6 +299,8 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
     for (const side of [-1, 1]) mesh(interior, [4.2, 3.9, .18], vector(side * 2.9, 1.95, 6), 0xdad3be);
     const exit = mesh(interior, [1.5, 2.65, .11], vector(0, 1.325, 6), 0x885637);
     const exitHinge = makeHinge(exit);
+    // Keep the pivot under the same visibility switch as the practice room.
+    interior.attach(exitHinge.pivot);
     addTarget(exit, '[E] Ra khỏi lớp', 3.2, () => {
       if (exitHinge.open) return;
       exitHinge.open = true;
@@ -1160,6 +1162,9 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
 
   return {
     init, update, click, handleKey, openTravel, openProgress, openAudio, registerNpc, registerGateHorse, talk,
+    registerFestival(sign, open) {
+      addTarget(sign, '[E] Vào Hội hè Phượng Đỏ', 4.5, open, { key: 'KeyE', clickable: true, icon: '✿' });
+    },
     classrooms,
     leaveSeat, resetParkingConnection, horseDialogue,
     parkingAnchor(seat) { return seat ? parkingVehicles.get(seat.vehicle)?.seats[seat.slot] : undefined; },

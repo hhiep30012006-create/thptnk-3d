@@ -1,0 +1,241 @@
+#fairLaunch {
+  display: none;
+  position: absolute;
+  top: max(84px, calc(74px + env(safe-area-inset-top)));
+  right: 14px;
+  z-index: 5;
+  align-items: center;
+  gap: 8px;
+  background: #ffdb88;
+  color: #402117;
+  box-shadow: inset 0 -3px #eaa34d, 0 3px 9px #30140530;
+  border: 1px solid #fff5d3;
+  border-radius: 13px;
+  padding: 8px 13px 10px;
+  font: 750 15px system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+body.campus-started:not(.campus-chill,.campus-capture,.campus-photo-open,.at-fair) #fairLaunch { display: inline-flex; }
+#fairLaunch > span { font-size: 22px; color: #cd3829; line-height: 1; }
+#fairLaunch kbd { background: #a74a2225; }
+#fairLaunch:hover { background: #ffe8ae; }
+.mobile-campus #fairLaunch {
+  top: max(67px,calc(60px + env(safe-area-inset-top)));
+  right: max(12px,env(safe-area-inset-right));
+  font-size: 13px;
+  padding-inline: 10px;
+}
+.mobile-campus #fairLaunch kbd { display: none; }
+.fair-earth { display: inline-block; margin-top: 14px; font: 600 12px system-ui,sans-serif; color: #9ce5d5; }
+body.at-fair > :not(#fair,#stage) {visibility:hidden!important;}
+#fair {
+  --ink:#133c40;
+  --cream:#fff7e0;
+  --red:#cc412d;
+  width:100vw;
+  height:100dvh;
+  max-height:none;
+  max-width:none;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:var(--ink);
+  font: 500 15px/1.45 "Segoe UI",system-ui,sans-serif;
+  overflow:hidden;
+  outline:none;
+}
+#fair[open] {display:grid;place-items:center;}
+#fair::backdrop {background:#0d22236b;}
+#fair[data-state="play"]::backdrop {background:transparent;}
+#fair [hidden],#fair[data-state="home"] #fairHud,#fair:not([data-state="play"]) .fair-gamebar,
+#fair:not([data-state="play"]) #fairTips,#fair:not([data-state="play"]) #fairPad {display:none;}
+#fair button {
+  font:inherit;
+  font-weight:700;
+  cursor:pointer;
+  border:none;
+  color:inherit;
+  touch-action:manipulation;
+}
+#fair button:focus-visible {outline:3px solid #f98425;outline-offset:3px;}
+#fair h2,#fair p {margin:0;}
+#fairMenu,#fairPanel {
+  background:var(--cream);
+  border:2px solid #ffefc6;
+  border-radius:25px;
+  width:min(900px,calc(100vw - 30px));
+  max-height:calc(100dvh - 26px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  box-shadow:0 26px 84px #08151675;
+}
+#fairMenu header {
+  position:relative;
+  padding:30px 80px 22px 32px;
+  background: radial-gradient(ellipse at 92% -45%,#ffe196 0 31%,transparent 31.3%),
+    radial-gradient(circle at 76% -90%,#ffeabc 0 40%,transparent 40.25%);
+}
+#fairMenu header::before {
+  content:"✿";
+  position:absolute;
+  right:94px;
+  top:-13px;
+  transform:rotate(-16deg);
+  font: 97px/1 system-ui;
+  color:#f25b38;
+  text-shadow:41px 50px 0 #ffad51,-53px -36px 0 #cf3728;
+}
+.fair-eyebrow,#fairTag {
+  color:#9e452e;
+  font-weight:800;
+  font-size:12px;
+  letter-spacing:1.5px;
+  text-transform:uppercase;
+}
+.fair-eyebrow i {display:inline-block;vertical-align:middle;width:21px;height:2px;background:#d87d41;margin:0 6px;}
+#fair h2 {font-size:clamp(32px,4.2vw,54px);font-weight:850;line-height:1.15;letter-spacing:-1.8px;margin:5px 0 8px;}
+#fairMenu em {color:var(--red);font-family:Georgia,serif;}
+#fairMenu p,#fairHint {color:#50675f;}
+#fairClose {
+  position:absolute;
+  top:17px;
+  right:17px;
+  font-size:25px!important;
+  line-height:1!important;
+  width:40px;
+  height:40px;
+  background:#fffbee;
+  border-radius:100%;
+  box-shadow:0 1px 6px #48260529;
+}
+#fairGames {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:0 30px 24px;}
+#fairGames button {
+  padding:0;
+  text-align:left;
+  background:#fffdf5;
+  border-radius:16px;
+  overflow:hidden;
+  box-shadow:0 3px #dfd2b0,0 0 0 1px #e5d9bb;
+  transition:transform .18s ease;
+}
+@media(hover:hover) and (prefers-reduced-motion:no-preference) {
+  #fairGames button:hover {transform:translateY(-5px);}
+}
+.fair-art {background:var(--poster);display:block;}
+.fair-art svg {width:100%;display:block;}
+.fair-description {padding:14px 16px 16px;display:block;}
+.fair-description small {display:block;text-transform:uppercase;color:#657972;font-size:11px;font-weight:800;letter-spacing:1px;}
+.fair-description strong {display:block;font-size:clamp(17px,2.15vw,22px);letter-spacing:-.6px;line-height:1.2;margin:5px 0;}
+.fair-record {display:flex;align-items:center;gap:9px;color:#757768;font-size:12px;font-weight:600;flex-wrap:wrap;}
+.fair-stars {color:#d8d6c7;white-space:nowrap;font-size:18px;letter-spacing:1px;}
+.fair-stars b {color:#e99416;}
+.fair-cta {display:flex;align-items:center;justify-content:space-between;margin-top:14px;padding:8px 14px;border-radius:9px;background:var(--ink);color:var(--cream);font-size:14px;}
+.fair-cta b {font-size:18px;}
+#fairMenu footer {
+  display:flex;
+  align-items:center;
+  gap:14px;
+  border-top:2px dashed #d8c697;
+  background:#ffedbf;
+  padding:18px 30px;
+  font-size:14px;
+}
+#fairCount {background:#fffcf1;color:var(--red);font-weight:800;border-radius:30px;padding:7px 14px;white-space:nowrap;}
+#fairReward {flex:1;}
+#fairPrize,#fairPlay {padding:12px 18px;background:var(--red);color:#fff!important;border-radius:12px;}
+#fairPanel {
+  width:min(437px,calc(100vw - 28px));
+  padding:28px;
+  position:relative;
+  text-align:center;
+}
+#fairPanel h2 {font-size:32px;letter-spacing:-1px;margin:10px 0;}
+#fairTag .fair-stars {font-size:36px;line-height:1;}
+#fairHint {font-size:14px;padding:13px 16px;margin:16px 0;border-radius:12px;background:#f1ead3;}
+.fair-actions {display:flex;gap:12px;}
+.fair-actions button {border-radius:12px;padding:12px 14px;flex:1;}
+#fairMenuBtn {background:#e1e9d9;}
+#fairHud,#fairPad {position:absolute;inset:0;user-select:none;touch-action:none;}
+#fairPad {cursor:crosshair;}
+#fairArrow {
+  position:absolute;
+  pointer-events:none;
+  top:54%;
+  left:50%;
+  width:26px;
+  height:28px;
+  background:#ffdd59;
+  clip-path:polygon(0 0,100% 50%,0 100%,25% 50%);
+}
+#fair:not([data-state="play"]) #fairArrow {display:none;}
+.fair-gamebar {
+  position:absolute;
+  inset:max(env(safe-area-inset-top),14px) max(env(safe-area-inset-right),14px) auto max(env(safe-area-inset-left),14px);
+  display:flex;
+  align-items:start;
+  justify-content:space-between;
+  pointer-events:none;
+  color:#fff7df;
+  gap:9px;
+}
+.fair-gamebar button,.fair-readout,#fairTips,#fairFlash {
+  border-radius:14px;
+  background:#102f32ec;
+  box-shadow:0 2px 10px #0c211f33;
+}
+.fair-gamebar button {min-width:45px;min-height:45px;padding:9px 14px;pointer-events:auto;}
+.fair-readout {position:relative;display:flex;align-items:center;justify-content:center;gap:17px;padding:12px 20px;overflow:hidden;}
+.fair-readout strong {color:#ffc560;}
+#fairStatus {color:#a3f4d0;font-weight:700;}
+#fairBar {position:absolute;bottom:0;left:0;width:100%;height:4px;background:#ffd25c;transform-origin:0 0;}
+#fairTips,#fairFlash {
+  position:absolute;
+  bottom:max(16px,env(safe-area-inset-bottom));
+  left:50%;
+  transform:translateX(-50%);
+  padding:9px 17px;
+  pointer-events:none;
+  width:max-content;
+  max-width:94%;
+  font-size:14px;
+  color:white;
+  text-align:center;
+}
+#fairFlash {bottom:auto;top:18%;font-size:21px;font-weight:800;color:#ffde87;}
+#fairFlash[data-good="true"] {background:#ffe190;color:#18393a;}
+@media(max-width:750px) {
+  #fairMenu header::before {display:none;}
+  #fairMenu header {padding:22px 58px 20px 18px;}
+  #fairMenu p {font-size:14px;}
+  #fairGames {gap:10px;padding:0 16px 17px;}
+  .fair-description {padding:10px;}
+  #fairMenu footer {padding:12px 16px;font-size:13px;gap:8px;flex-wrap:wrap;}
+  .fair-gamebar {font-size:13px;}
+  #fairBack span,.fair-readout strong {display:none;}
+  #fairBack {font-size:22px!important;line-height:1!important;}
+  .fair-readout {gap:10px;padding:13px 10px;}
+}
+@media(max-width:610px) {
+  #fairGames {grid-template-columns:1fr;gap:12px;}
+  #fairGames button {display:grid;grid-template-columns:36% 1fr;}
+  .fair-art {display:grid;align-items:center;}
+  .fair-description {padding:9px 12px;}
+  .fair-description strong {font-size:18px;}
+  .fair-cta {margin-top:5px;padding:3px 10px;}
+  .fair-eyebrow {font-size:9px;letter-spacing:.7px;}
+  #fairMenu h2 {font-size:30px;}
+  #fairMenu header {padding:20px 50px 16px 16px;}
+  #fairClose {top:10px;right:10px;width:34px;height:34px;}
+  #fairPrize {width:100%;}
+  #fairTips {font-size:12px;}
+}
+@media(max-height:510px) {
+  #fairMenu header {padding:13px 61px 9px 18px;}
+  #fairMenu h2 {font-size:26px;margin:1px 0;}
+  #fairMenu header::before,#fairMenu header p {display:none;}
+  #fairPanel {padding:16px 22px;}
+  #fairHint {margin:10px 0;padding:8px;}
+  #fairFlash {top:22%;font-size:16px;}
+  #fairTips {bottom:6px;padding:5px 12px;}
+}

@@ -14,6 +14,7 @@ const cues = {
   'flower-pickup': { tones: [[880, 0, .14], [1320, .055, .18]], volume: .16 },
   'flower-gift': { tones: [[660, 0, .18], [880, .09, .2], [1320, .19, .28]], volume: .14 },
   step: { noise: .055, filter: 460, volume: .15 },
+  kick: { noise: .085, filter: 570, volume: .31, tones: [[130, 0, .09], [82, .022, .14]] },
   incense: { noise: .12, filter: 2100, volume: .13, tones: [[787, .12, .28], [1175, .17, .35]] },
   door: { noise: .24, filter: 340, volume: .13, tones: [[150, 0, .22], [108, .17, .10]] },
   chalk: { noise: .37, filter: 1820, volume: .10 },

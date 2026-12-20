@@ -7,6 +7,7 @@
   <title>THPT Nguyễn Khuyến · Tham quan 3D</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%238e2a22'/%3E%3Cpath d='M5 14l11-5 11 5-11 5zM9 18l7 3 7-3v4l-7 3-7-3z' fill='%23fff4d7'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="assets/festival.css">
   <script type="importmap">
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
   </script>
@@ -75,10 +76,55 @@
         <div id="mapZoneList"></div>
         <h3>Nhân vật</h3>
         <div id="mapNpcList"></div>
+        <a class="fair-earth" href="https://earth.google.com/web/@20.6978014,106.4686006,2.14971117a,784.58773812d,35y,0h,0t,0r" target="_blank" rel="noopener noreferrer">Xem trường trên Google Earth ↗</a>
       </aside>
     </div>
   </dialog>
   <div id="mapTeleportFade" aria-hidden="true"></div>
+  <button type="button" id="fairLaunch" aria-haspopup="dialog" aria-controls="fair" aria-keyshortcuts="H">
+    <span aria-hidden="true">✿</span> Hội hè <kbd>H</kbd>
+  </button>
+  <dialog id="fair" aria-label="Hội hè Phượng Đỏ" data-state="home">
+    <section id="fairMenu">
+      <header>
+        <div class="fair-eyebrow">THPT NGUYỄN KHUYẾN <i></i> VĨNH BẢO</div>
+        <h2>Hội hè <em>Phượng Đỏ</em></h2>
+        <p>Chọn trò bạn thích, thử sức và ghi tên lên thẻ kỷ niệm.</p>
+        <button type="button" id="fairClose" aria-label="Về sân trường">×</button>
+      </header>
+      <div id="fairGames"></div>
+      <footer>
+        <b id="fairCount"></b>
+        <span id="fairReward"></span>
+        <button type="button" id="fairPrize" hidden>Tải thẻ kỷ niệm ↓</button>
+      </footer>
+    </section>
+    <div id="fairHud">
+      <div id="fairPad"></div>
+      <div id="fairArrow" aria-hidden="true" hidden></div>
+      <div class="fair-gamebar">
+        <button type="button" id="fairBack" aria-label="Về hội">‹ <span>Về hội</span></button>
+        <div class="fair-readout">
+          <strong id="fairName"></strong>
+          <b id="fairScore"></b><span id="fairStatus"></span>
+          <div id="fairBar"></div>
+        </div>
+        <button type="button" id="fairPause" aria-label="Tạm dừng">Ⅱ</button>
+      </div>
+      <p id="fairTips"></p>
+      <div id="fairFlash" role="status" hidden></div>
+    </div>
+    <section id="fairPanel" hidden>
+      <div id="fairTag"></div>
+      <h2 id="fairHeadline"></h2>
+      <p id="fairCopy"></p>
+      <p id="fairHint"></p>
+      <div class="fair-actions">
+        <button type="button" id="fairMenuBtn">Về hội</button>
+        <button type="button" id="fairPlay">Bắt đầu</button>
+      </div>
+    </section>
+  </dialog>
   <div id="loading" role="status">Đang tải mô hình trường… <span id="loadPct"></span></div>
   <div id="toast" hidden></div>
   <div id="npcSpeech" class="npc-speech" role="status" aria-live="polite" hidden></div>
