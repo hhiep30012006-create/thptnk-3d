@@ -82,13 +82,13 @@
   </dialog>
   <div id="mapTeleportFade" aria-hidden="true"></div>
   <button type="button" id="fairLaunch" aria-haspopup="dialog" aria-controls="fair" aria-keyshortcuts="H">
-    <span aria-hidden="true">✿</span> Hội hè <kbd>H</kbd>
+    <span aria-hidden="true">🏆</span> Hội thao <kbd>H</kbd>
   </button>
-  <dialog id="fair" aria-label="Hội hè Phượng Đỏ" data-state="home">
+  <dialog id="fair" aria-label="Hội thao Phượng Đỏ" data-state="home">
     <section id="fairMenu">
       <header>
         <div class="fair-eyebrow">THPT NGUYỄN KHUYẾN <i></i> VĨNH BẢO</div>
-        <h2>Hội hè <em>Phượng Đỏ</em></h2>
+        <h2>Hội thao <em>Phượng Đỏ</em></h2>
         <p>Chọn trò bạn thích, thử sức và ghi tên lên thẻ kỷ niệm.</p>
         <button type="button" id="fairClose" aria-label="Về sân trường">×</button>
       </header>
@@ -101,9 +101,10 @@
     </section>
     <div id="fairHud">
       <div id="fairPad"></div>
+      <div id="sportUI" hidden></div>
       <div id="fairArrow" aria-hidden="true" hidden></div>
       <div class="fair-gamebar">
-        <button type="button" id="fairBack" aria-label="Về hội">‹ <span>Về hội</span></button>
+        <button type="button" id="fairBack" aria-label="Về Hội thao">‹ <span>Về Hội thao</span></button>
         <div class="fair-readout">
           <strong id="fairName"></strong>
           <b id="fairScore"></b><span id="fairStatus"></span>
@@ -120,7 +121,7 @@
       <p id="fairCopy"></p>
       <p id="fairHint"></p>
       <div class="fair-actions">
-        <button type="button" id="fairMenuBtn">Về hội</button>
+        <button type="button" id="fairMenuBtn">Về Hội thao</button>
         <button type="button" id="fairPlay">Bắt đầu</button>
       </div>
     </section>
@@ -158,7 +159,7 @@
         <header class="profile-header">
           <p class="eyebrow">THAM QUAN 3D</p>
           <h1 id="profileTitle">THPT Nguyễn Khuyến</h1>
-          <p class="lead">Chọn nhân vật và nhập thông tin để vào trường.</p>
+          <p class="lead">Chọn nhân vật và nhập thông tin để vào trường. <a href="./assets/vi-tri-lop.html" style="color:#215948;font-weight:650">Xem vị trí các dãy lớp</a></p>
         </header>
         <div class="profile-layout">
           <div id="uniformPreview" class="uniform-preview">
@@ -272,5 +273,20 @@
        usable when the author previews with VS Code Live Server on port 5500. -->
   <script src="nipplejs.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/nipplejs@0.10.2/dist/nipplejs.min.js'"></script>
   <script type="module" src="app.js"></script>
+  <div id="guardCaption" role="status" hidden></div>
+  <dialog id="guardOffice" aria-labelledby="reportTitle">
+    <form id="guardReport">
+      <p class="report-stamp">Nhiệm vụ ẩn · Thất bại</p>
+      <h2 id="reportTitle">Bản kiểm điểm</h2>
+      <p class="report-place">Văn phòng · THPT Nguyễn Khuyến</p>
+      <p id="reportStudent"></p>
+      <p>Em đã trèo rào ở cổng trường và bị bác bảo vệ phát hiện.</p>
+      <label for="reportText">Em sẽ làm gì để không tái phạm?</label>
+      <textarea id="reportText" rows="3" maxlength="500" required placeholder="Em xin hứa…" autocomplete="off"></textarea>
+      <button type="button" id="reportExample">Dùng câu gợi ý</button>
+      <button class="primary" type="submit">Nộp bản kiểm điểm</button>
+      <p class="privacy">Chỉ trong trò chơi. Nội dung không được lưu hay gửi đi.</p>
+    </form>
+  </dialog>
 </body>
 </html>

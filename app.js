@@ -1,3 +1,4 @@
+import {schoolSports} from './assets/field-day.js';
 import * as THREE from 'three';
 import { createCampusActivities, createCampusProp } from './campus-activities.js';
 import { connectClassroomGalleries, isCurrentSchoolClass, relocateClassroomStairs, setDeskPose, updateSchoolClassSigns } from './campus-classrooms.js';
@@ -497,10 +498,14 @@ const lighting = new LightingController((from, to, weight) => {
   applyDayLighting();
 });
 
+const previewView = new URLSearchParams(location.search).get('xem');
+const daylightPreview = ['san', 'giaovien', 'hangrao', 'daylop', 'raotay', 'nhaxe', 'hanhlang', 'hiep06', 'duongchay', 'bongchuyen', 'nhiemvu','quocphong','keoco'].includes(previewView);
 function syncLightingClock() {
   const now = new Date();
   const monotonic = performance.now();
-  lighting.tick(now, monotonic);
+  // Only architectural previews fix the sun, leaving the device clock live.
+  const previewSun = daylightPreview ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), 10) : now;
+  lighting.tick(previewSun, monotonic);
   lighting.frame(monotonic);
   syncEnvironmentStatus(now);
 }
@@ -571,7 +576,7 @@ scene.add(ground);
 const groundHalfWidth = ground.geometry.parameters.width / 2;
 const groundHalfDepth = ground.geometry.parameters.height / 2;
 const walkableGrid = new Map();
-const CAMPUS_MODEL_URL = './assets/Nguyenkhuyen1989-LoiThongC2.glb';
+const CAMPUS_MODEL_URL = './assets/Nguyenkhuyen1989-BongChuyen.glb';
 
 // The detailed November campus export keeps the same layout but was exported
 // with descriptive Blender names.  Gameplay was written against the compact
@@ -606,9 +611,8 @@ const groundProbeCache = { x: NaN, z: NaN, feetY: NaN, maxRise: NaN, surfaceY: n
 // Campus walkable outline (Blender XY maps to GLTF XZ), extended around the
 // sports field and volleyball court present in the GLB.
 const boundary = [
-  // Include the relocated north wing and its gallery up to the outside walls.
-  [-43,-117],[51,-117],[55,-113],[53.6,-103.6],[64.82,-103.6],[64.82,-85],
-  [55.25,-85],[56,-80],[56,-70],[68,-68],[70,-53],
+  // Include the full depth of the aligned eastern classrooms and the rear yard.
+  [51,-117],[65,-113.9],[65,-68],[68,-68],[70,-53],
   [84,-40],[105,-27],[106,-8],[115,3],[124,22],[125,38],[114,47],[97,50],
   [88,47],[74,36],[61,29],[49,26],[22,25],[-11,26],[-25,32],[-66,32],
   [-68,42],[-80,49],[-99,48],[-110,41],[-113,30],[-113,20],[-108,11],
@@ -616,11 +620,42 @@ const boundary = [
   [-119,-10],[-134,-9],[-145,-12],[-146,-24],[-145,-49],[-146,-72],[-137,-80],
   [-79,-80],[-68,-73],[-67,-41],[-74,-26],[-74,-20],[-66,-15],[-57,-13],
   [-53,-17],[-53,-94],[-48,-108],
-  [-58,-108],[-59,-145],[-50,-152],[-28,-159],[40,-159],[42,-154],[42,-118]
+  [-58,-108],[-59,-145],[-50,-152],[-34,-161],[-23,-166],[35,-166],[44,-162],[47.35,-154],[47.35,-118]
 ];
 
 const walker = { x: 7.5, y: 0.35, z: -14, velocityY: 0, onGround: true, yaw: 0, speed: 5.2, running: false };
+// Optional street-side starting point for viewing the entrance before walking in.
+if (previewView === 'quocphong') {
+  Object.assign(walker,{x:-20,z:-54.3,yaw:Math.PI/2});
+} else if (previewView === 'keoco') {
+  Object.assign(walker,{x:4.7,z:-40.65,yaw:0});
+} else if (previewView === 'bongchuyen') {
+  Object.assign(walker, { x: -46.59, y: .41, z: -115, yaw: 0 });
+} else if (previewView === 'nhiemvu') {
+  Object.assign(walker, { x: 24.65, z: -6.55, yaw: 1.45 });
+} else if (previewView === 'duongchay') {
+  Object.assign(walker, { x: -12, z: -108.825, yaw: -Math.PI / 2 });
+} else if (previewView === 'hiep06') {
+  Object.assign(walker, { x: 15.3, z: 1.5 });
+} else if (previewView === 'giaovien') {
+  Object.assign(walker, { x: -18.6, z: -32.5, yaw: Math.PI });
+} else if (previewView === 'raotay') {
+  Object.assign(walker, { x: -51.8, z: -54, yaw: 2.58 });
+} else if (previewView === 'nhaxe') {
+  Object.assign(walker, { x: -20, z: 1.8 });
+} else if (previewView === 'hanhlang') {
+  Object.assign(walker, { x: -9, y: 4.387, z: -23.54, yaw: Math.PI / 2 });
+} else if (previewView === 'hangrao') {
+  Object.assign(walker, { x: 30, z: 1.5, yaw: -.38 });
+} else if (previewView === 'daylop') {
+  Object.assign(walker, { x: 34, z: -39, yaw: -1.05 });
+} else if (previewView === 'san') {
+  Object.assign(walker, { x: 6.745, z: -41 });
+} else if (previewView === 'cong') {
+  Object.assign(walker, { x: 6.2, z: 5.35 });
+}
 const keys = new Set();
+let initialRoom = new URLSearchParams(location.search).get('lop');
 let avatar = null;
 let campusLoaded = false;
 let started = false;
@@ -681,7 +716,7 @@ const activities = createCampusActivities({
   outdoorOpen: point => pointInBoundary(point.x, point.z) && !collidesAt(point.x, point.z, point.y),
   notice: showToast,
   pickupClearance,
-  resetInput: resetPlayerInput,
+  resetInput: resetPlayerInput, animatePlayerGait,
   faceHorse(position) {
     if (!avatar) return;
     walker.yaw = Math.atan2(walker.x - position.x, walker.z - position.z);
@@ -746,8 +781,14 @@ const cameraController = new CameraController({
     }
   }
 });
+if (daylightPreview) {
+  cameraController.lift = previewView === 'nhiemvu' ? 4.6
+    : ['duongchay','bongchuyen','quocphong','keoco'].includes(previewView) ? 3.55 : 1.95;
+}
 for (const button of cameraButtons) button.addEventListener('click', () => cameraController.cycleMode());
+let sports;
 const festival = createFestival({
+  props:()=>sports,network:{id:()=>roomJoined?roomId:'',post:roomPost,remotePlayers},
   scene, camera, controller:cameraController, sound, profile:()=>profile, player:()=>avatar,
   team:()=>footballPlayers, ball:()=>footballBall, reset:resetPlayerInput, notice:showToast,
   animate:animatePlayerGait, settle:settlePlayerGait, ambient:ambientLight, hideChat:closeChatPanel,
@@ -755,7 +796,7 @@ const festival = createFestival({
   canStart() {
     if (!started || campusMap.blocking || presence.open || document.querySelector('dialog[open]')) return false;
     if (activities.blocksMovement || activities.insideClassroom || !walker.onGround) {
-      showToast('Ra sân và đứng trên mặt đất để vào hội nhé.');
+      showToast('Ra sân và đứng trên mặt đất để vào Hội thao nhé.');
       return false;
     }
     activities.horseDialogue.dismiss();
@@ -897,6 +938,8 @@ function buildCampusColliders(campus) {
   campus.updateMatrixWorld(true);
   campus.traverseVisible(obj => {
     if (!obj.isMesh || obj.userData.collision || obj.userData.classroomMovingDoor) return;
+    // Decorative mouldings follow the structural columns. Keep real balustrades solid.
+    if (obj.userData.facadeTrim || obj.parent?.userData.facadeTrim) return;
     // Leaf cards have transparent pixels which their collision triangles cannot represent.
     if (/cutout[\s_]+(?:canopy|leaves)/i.test(obj.name)) return;
     if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
@@ -1548,11 +1591,10 @@ function createFountainEffect(campus) {
   const nozzle = campus.getObjectByName('OngPhunNuoc');
   const nozzleBounds = nozzle ? new THREE.Box3().setFromObject(nozzle) : null;
   const nozzleCenter = nozzleBounds ? nozzleBounds.getCenter(new THREE.Vector3()) : center.clone();
-  // Emit above the real nozzle.  A small upward offset keeps the effect clear
-  // of the stone pedestal even after the static campus meshes are batched.
+  // Keep the low jets below the inscription on the courtyard memorial.
   const source = new THREE.Vector3(
     nozzleCenter.x,
-    Math.max(nozzleBounds ? nozzleBounds.max.y + 0.06 : waterY + 1.04, waterY + 0.32),
+    waterY + .26,
     nozzleCenter.z
   );
   fountainSource = source.clone();
@@ -1564,11 +1606,11 @@ function createFountainEffect(campus) {
   fountainRipples = [];
   fountainMistParticles = [];
   const outerWater = new THREE.MeshBasicMaterial({
-    color: 0x80d8ff, transparent: true, opacity: 0.85, depthWrite: false,
+    color: 0x9fcace, transparent: true, opacity: 0.32, depthWrite: false,
     side: THREE.DoubleSide
   });
   const innerWater = new THREE.MeshBasicMaterial({
-    color: 0xaee8ff, transparent: true, opacity: 0.92, depthWrite: false,
+    color: 0xd3ede9, transparent: true, opacity: 0.55, depthWrite: false,
     side: THREE.DoubleSide
   });
   const dropletMaterial = new THREE.MeshBasicMaterial({
@@ -1587,15 +1629,15 @@ function createFountainEffect(campus) {
       waterY + 0.025,
       center.z + direction.z * poolSize.z * 0.28
     );
-    const apex = source.y + 0.95 + (i % 3) * 0.2;
+    const apex = source.y + .18 + (i % 3) * .07;
     const mid = new THREE.Vector3(
       THREE.MathUtils.lerp(start.x, landing.x, 0.52),
       apex,
       THREE.MathUtils.lerp(start.z, landing.z, 0.52)
     );
     const curve = new THREE.CatmullRomCurve3([start, mid, landing]);
-    jets.push(new THREE.TubeGeometry(curve, 30, 0.055, 6, false));
-    cores.push(new THREE.TubeGeometry(curve, 30, 0.018, 5, false));
+    jets.push(new THREE.TubeGeometry(curve, 20, 0.024, 6, false));
+    cores.push(new THREE.TubeGeometry(curve, 20, 0.009, 5, false));
 
     for (let j = 0; j < 4; j++) {
       fountainDroplets.push({ curve, phase: (j / 4 + i * 0.071) % 1, size: 0.7 + ((i + j) % 3) * 0.18 });
@@ -2024,6 +2066,11 @@ function addPlayerHead(owner, skin, girl, y, profile) {
     brim.position.set(0,.131,.124);
     brim.rotation.x = -.11;
     head.add(brim);
+    if(profile.training){
+      const badge=new THREE.Mesh(new THREE.BoxGeometry(.062,.044,.012),makeMat(0xc0392c));
+      badge.position.set(0,.167,.154);head.add(badge);
+      oval(makeMat(0xffd856),0,.167,.163,.014,.014,.005);
+    }
     if (profile.cap === 0x263450) {
       const badge = new THREE.Mesh(new THREE.BoxGeometry(.037,.034,.012),makeMat(0xd2b16d));
       badge.position.set(0,.167,.154);
@@ -2313,7 +2360,7 @@ function makeNpc(name, kind, x, z, style = {}) {
   const mat = (color, roughness=0.42) => new THREE.MeshStandardMaterial({ color, roughness });
   const skin = mat(0xe9b98e);
   const dark = mat(0x253045);
-  const pants = mat(flowerTeacher ? 0xf6efdc : vendor ? 0x564035 : 0x292e43);
+  const pants = mat(style.training ? (style.instructor?0x354632:0x4e6037) : flowerTeacher ? 0xf6efdc : vendor ? 0x564035 : 0x292e43);
   const topColors = { guard: 0x6a98c3, football: 0xfffae9, principal: 0xa6bfd8, xoi: 0x84545b, banhmi: 0x889470 };
   const shirt = mat(style.dress ?? (isCanteen ? 0xe3c3a4 : topColors[kind] ?? 0xf8f7ee));
   const jacket = mat(0x2b354f);
@@ -2404,6 +2451,18 @@ function makeNpc(name, kind, x, z, style = {}) {
     for (const side of [-1,1]) {
       box(.091,.023,.069,dark,side * .034,1.353,.106).rotation.z = side * .47;
     }
+  } else if (style.training) {
+    const trim=mat(style.instructor?0x334831:0x445834);
+    for(const side of [-1,1]){
+      box(.124,.096,.022,shirt,side*.098,1.143,.141);
+      box(.127,.025,.026,trim,side*.098,1.185,.149);
+      box(.077,.12,.03,trim,side*.043,1.339,.112).rotation.z=side*.46;
+      box(.106,.024,.071,style.instructor?gold:trim,side*.154,1.373,0);
+    }
+    for(let i=0;i<4;i++)box(.013,.013,.012,gold,0,1.23-i*.086,.144);
+    box(waist+.053,.064,.265,mat(0x303828),0,.874,0);
+    box(.068,.05,.014,gold,0,.875,.139);
+    if(style.instructor)box(.26,.324,.03,mat(0x723f28),-.26,.924,.178);
   } else if (!flowerTeacher) {
     addStudentShirtDetails(box,shirt,shoulders,female);
     if (studentLook && name !== 'Bạn lớp trưởng') {
@@ -2416,6 +2475,8 @@ function makeNpc(name, kind, x, z, style = {}) {
   if (isCanteen) portrait = campusPortraits.canteen;
   if (kind === 'principal' && !isPrincipal) portrait = campusPortraits.teacher;
   if (name === 'Bạn lớp trưởng') portrait = campusPortraits.monitor;
+  if(style.training)portrait={...(style.instructor?campusPortraits.teacher:portrait),
+    crown:.166,cap:style.instructor?0x3f5432:0x576e3a,training:true};
   addPlayerHead(root, skin, Boolean(portrait.girl), 1.638, portrait);
   const arms=[];
   for (const side of [-1,1]) {
@@ -2423,12 +2484,16 @@ function makeNpc(name, kind, x, z, style = {}) {
     arm.position.set(side * (shoulders / 2 + .035),1.326,0);
     root.add(arm);
     const teacher = kind === 'principal' && !isPrincipal;
-    const longSleeve = flowerTeacher || isPrincipal;
+    const longSleeve = flowerTeacher || isPrincipal || style.training;
     const sleeveWidth = female ? .126 : kind === 'guard' ? .161 : .145;
     const sleeveEnd = longSleeve ? -.40 : teacher ? -.256 : -.190;
     cloth(isPrincipal ? jacket : shirt,[
       [sleeveEnd,sleeveWidth*.79,.116],[-.064,sleeveWidth,.157],[.041,sleeveWidth*.78,.136]
     ],arm);
+    if(style.training&&side===-1){
+      box(.012,.061,.085,mat(0xbb3426),-.066,-.105,0,arm);
+      box(.015,.023,.023,gold,-.069,-.105,0,arm);
+    }
     if (teacher) box(.132,.032,.135,fabricTone(shirt,.83),0,-.243,0,arm);
     if (!longSleeve) {
       cloth(skin,[[-.422,.077,.083],[-.326,.094,.096],[sleeveEnd+.021,sleeveWidth*.68,.112]],arm);
@@ -2497,6 +2562,9 @@ function makeNpc(name, kind, x, z, style = {}) {
     greetingStart:null,wasNearPrincipal:false,
     dialogue:kind==='guard'?'Em sơ vin chưa? Đi dép quai hậu chưa?':kind==='xoi'?'Em trai, em gái ăn gì nào?':kind==='banhmi'?'Bánh mì nóng không con ơi?':kind==='principal'?'Chào các em!':kind==='studentBoy'||kind==='studentGirl'?'Chào bạn!':'Chuyền đi!'
   };
+  npc.training=style.training;
+  npc.instructor=style.instructor;
+  if(style.training){root.name=name;npc.isStudent=false;}
   npc.nameTag=document.createElement('div');
   npc.nameTag.className=`npc-name-tag${kind==='principal'?' principal-name-tag':''}`;
   npc.nameTag.textContent=name;
@@ -2519,21 +2587,17 @@ let gateHorse;
 const gateHorseName = 'Bùi Quốc Hiệp 06';
 
 function createGateHorse(campus) {
-  const oldPillar = campus.getObjectByName('TruCongPhai');
-  const gate = oldPillar ?? campus.getObjectByName('02_Cong_Truong_Chi_Tiet');
-  const wallMesh = oldPillar ?? campus.getObjectByName('Batch_Fence_02_Cong_Truong_Chi_Tiet_GachThe');
-  if (!gate || !wallMesh) return;
-  const box = new THREE.Box3().setFromObject(gate);
-  const x = oldPillar ? THREE.MathUtils.lerp(box.min.x, box.max.x, .48) : box.max.x + .1;
-  const ray = new THREE.Raycaster(new THREE.Vector3(x, box.min.y + 1.3, box.max.z + 2), new THREE.Vector3(0, 0, -1));
-  ray.far = 8;
-  const contact = ray.intersectObject(wallMesh, true)[0];
+  // The round relief is centred on the white pier left of the school sign.
+  // The combined gate bounds include the full sign and end at the fence.
+  const pier = campus.getObjectByName(THREE.PropertyBinding.sanitizeNodeName('02_Cong_Truong • Trụ và dầm'));
+  const legacy = pier ? null : campus.getObjectByName('TruCongPhai');
+  const support = pier ?? legacy;
+  const x = legacy ? new THREE.Box3().setFromObject(legacy).getCenter(new THREE.Vector3()).x : 12.8;
+  const ray = new THREE.Raycaster(new THREE.Vector3(x, 1.5, 0), new THREE.Vector3(0, 0, -1), 0, 8);
+  const wall = (support && ray.intersectObject(support, true)[0]?.point.z) ?? -3.48;
   const root = new THREE.Group();
   root.name = gateHorseName;
-  // Some detailed Blender exports merge the gate wall into the booth mesh;
-  // retain a safe fallback instead of silently dropping the easter egg.
-  const wall = contact?.point.z ?? box.max.z;
-  root.position.set(x, findWalkSurface(x, wall + .42, box.min.y) ?? box.min.y, wall + .016);
+  root.position.set(x, findWalkSurface(x, wall + .46, .35) ?? .35, wall + .016);
 
   const coat = makeMat(0x55301f);
   const cheek = makeMat(0x623a29);
@@ -2806,7 +2870,14 @@ function updateCampusNpcs(time, dt, distanceCheck) {
   let greetingStudent=null, greetingStudentDistance=Infinity;
   const principal=campusNpcs.find(npc=>npc.patrol?.type==='principal');
   for (const npc of campusNpcs) {
-    if (npc.football) {
+    if(npc.training){
+      const d2=npc.root.position.distanceToSquared(camera.position);
+      npc.root.visible=d2<(mobile?28:49)**2;
+      if(!npc.instructor){npc.nameTag.hidden=true;continue;}
+      npc.arms[0].rotation.x=-.32;
+      npc.nameTag.hidden=true;
+      if(d2>225)continue;
+    } else if (npc.football) {
       // The team runs and calls out while staying on the pitch.
     } else if (npc.kind==='principal' && npc.patrol) {
       const p=npc.patrol, angle=time*0.19+p.phase;
@@ -2819,6 +2890,10 @@ function updateCampusNpcs(time, dt, distanceCheck) {
       npc.legs[0].rotation.x=stride; npc.legs[1].rotation.x=-stride;
       npc.arms[0].rotation.x=-stride*0.55; npc.arms[1].rotation.x=stride*0.55;
     } else if (npc.kind==='guard') {
+      if (activities.guardBusy) {
+        npc.nameTag.hidden = true;
+        continue;
+      }
       const mid=(npc.patrol.min+npc.patrol.max)/2, half=(npc.patrol.max-npc.patrol.min)/2;
       npc.root.position.x=mid+Math.sin(time*0.65)*half;
       npc.root.rotation.y=Math.cos(time*0.65)>=0 ? Math.PI/2 : -Math.PI/2;
@@ -2870,11 +2945,11 @@ function updateCampusNpcs(time, dt, distanceCheck) {
     }
     const distance = Math.sqrt(distanceSquared);
     if (mobile) npc.root.visible = distance < 23;
-    const speechRange=npc.football?23:9;
+    const speechRange=npc.instructor?4.4:npc.football?23:9;
     if (distance<speechRange && distance<nearestDistance) { nearest=npc; nearestDistance=distance; }
 
     const projected=projectedLabel.copy(npc.root.position).setY(npc.root.position.y + 2.22).project(camera);
-    projectNpcTag(npc.nameTag, projected, distanceCheck, distanceSquared);
+    if(!npc.instructor)projectNpcTag(npc.nameTag, projected, distanceCheck, distanceSquared);
   }
 
   let playerGreetingActive=false;
@@ -3619,6 +3694,8 @@ campusLoader.load(
     startFeature('daylight casters', () => collectClearDayCasters(campus));
     dracoLoader.dispose();
     startFeature('NPCs', createCampusNpcs);
+    sports=startFeature('school sports',()=>schoolSports({scene,pack:packSolidParts,obstacle:addObstacleToGrid,
+      npc:makeNpc,register:(tables,rope)=>activities.registerSports(tables,rope,festival.enter)}));
     startFeature('festival', () => activities.registerFestival(festival.init(), festival.open));
     const startSurface = findWalkSurface(walker.x, walker.z, walker.y);
     if (startSurface !== null) walker.y = startSurface;
@@ -3642,6 +3719,10 @@ loadSavedProfile();
 updateUniformPreview();
 $('#startBtn').disabled = true;
 
+if (previewView === 'nhiemvu') {
+  $('#secretMode').value = 'yes';
+  $('#secretHint').hidden = false;
+}
 $('#secretMode').addEventListener('change', () => {
   $('#secretHint').hidden = $('#secretMode').value !== 'yes';
 });
@@ -3683,7 +3764,7 @@ $('#profileForm').addEventListener('submit', event => {
     error.hidden = false;
     return;
   }
-  if(!roomSpawnOffsetApplied){
+  if(!roomSpawnOffsetApplied && !['nhiemvu','bongchuyen','quocphong','keoco'].includes(previewView)){
     const angle=Math.random()*Math.PI*2;
     const radius=0.35+Math.random()*0.9;
     const x = walker.x + Math.cos(angle) * radius;
@@ -3717,6 +3798,10 @@ $('#profileForm').addEventListener('submit', event => {
   avatar.position.set(walker.x, walker.y, walker.z);
   cameraController.firstFrame();
   campusMap.start();
+  if (initialRoom) {
+    campusMap.goToRoom(initialRoom);
+    initialRoom = null;
+  }
   $('#chatToggle').hidden=false;
   showToast(`Chào mừng ${name} đến với trường Nguyễn Khuyến!`);
   connectRoom();
@@ -3921,7 +4006,7 @@ function animatePlayerGait(root, dt, speed, running, grounded) {
 function movePlayer(dt, time) {
   if (!started || !avatar) return;
   if (festival.active || presence.open || campusMap.blocking || activities.blocksMovement) {
-    if (avatar.userData.gait.amount > .001) {
+    if (!activities.guardBusy && avatar.userData.gait.amount > .001) {
       settlePlayerGait(avatar);
       avatar.userData.bodyPivot.rotation.x = 0;
     }
@@ -4111,6 +4196,7 @@ renderer.setAnimationLoop(() => {
   const elapsed = clock.getDelta();
   const dt = Math.min(elapsed, .1);
   adjustRenderScale(elapsed);
+  sports?.update(camera,clock.elapsedTime);
   if (festival.playing) {
     // Challenge poses are local. The network keeps the player's campus coordinates.
     updateRoomNetwork(dt);

@@ -129,7 +129,7 @@ export function festivalSign(scene) {
   ctx.fillStyle='#bf382b';ctx.fillRect(8,222,496,90);
   ctx.textAlign='center';
   ctx.fillStyle='#193e40';
-  ctx.font='900 54px "Segoe UI",sans-serif';ctx.fillText('HỘI HÈ',256,85);
+  ctx.font='900 54px "Segoe UI",sans-serif';ctx.fillText('HỘI THAO',256,85,282);
   ctx.fillStyle='#bd392d';
   ctx.font='italic bold 74px Georgia,serif';ctx.fillText('Phượng Đỏ',256,172);
   ctx.fillStyle='#fff8de';ctx.font='bold 36px "Segoe UI",sans-serif';ctx.fillText('VÀO CHƠI   →',256,279);

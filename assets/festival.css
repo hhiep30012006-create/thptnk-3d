@@ -64,7 +64,7 @@ body.at-fair > :not(#fair,#stage) {visibility:hidden!important;}
   background:var(--cream);
   border:2px solid #ffefc6;
   border-radius:25px;
-  width:min(900px,calc(100vw - 30px));
+  width:min(1110px,calc(100vw - 30px));
   max-height:calc(100dvh - 26px);
   overflow:auto;
   overscroll-behavior:contain;
@@ -109,7 +109,7 @@ body.at-fair > :not(#fair,#stage) {visibility:hidden!important;}
   border-radius:100%;
   box-shadow:0 1px 6px #48260529;
 }
-#fairGames {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:0 30px 24px;}
+#fairGames {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:0 30px 24px;}
 #fairGames button {
   padding:0;
   text-align:left;
@@ -204,6 +204,10 @@ body.at-fair > :not(#fair,#stage) {visibility:hidden!important;}
 }
 #fairFlash {bottom:auto;top:18%;font-size:21px;font-weight:800;color:#ffde87;}
 #fairFlash[data-good="true"] {background:#ffe190;color:#18393a;}
+@media(min-width:611px) and (max-width:960px) {
+  #fairGames {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .fair-art svg {height:107px;}
+}
 @media(max-width:750px) {
   #fairMenu header::before {display:none;}
   #fairMenu header {padding:22px 58px 20px 18px;}
@@ -239,3 +243,69 @@ body.at-fair > :not(#fair,#stage) {visibility:hidden!important;}
   #fairFlash {top:22%;font-size:16px;}
   #fairTips {bottom:6px;padding:5px 12px;}
 }
+@media(min-width:611px) {
+  #fairGames button {display:flex;flex-direction:column;}
+  .fair-art {width:100%;}
+  .fair-description {width:100%;display:flex;flex-direction:column;flex:1;}
+  .fair-record {margin-top:auto;}
+}
+@media(max-width:720px) {
+  .mobile-campus #fairLaunch {right:calc(max(11px,env(safe-area-inset-right)) + 56px);}
+}
+@media(max-width:720px) {
+  .mobile-campus #toast {top:calc(max(10px,env(safe-area-inset-top)) + 110px);width:max-content;max-width:90vw;pointer-events:none;}
+  .mobile-campus.campus-started:not(.campus-chill):not(.campus-photo-open) #mobileEnvironmentClock {right:calc(max(11px,env(safe-area-inset-right)) + 56px);}
+  .mobile-campus.campus-started #locationBanner {max-width:calc(100vw - 201px - env(safe-area-inset-left) - env(safe-area-inset-right));}
+}
+
+/* Hội thao */
+@media(min-width:961px){
+  #fairGames {grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;}
+  #fairMenu {width:min(1020px,96vw);}
+  #fairMenu header {padding:19px 74px 17px 30px;}
+  #fairGames .fair-art svg {height:clamp(78px,13vh,126px);}
+  #fairGames .fair-description {padding:9px 15px 12px;}
+  #fairGames .fair-description strong {font-size:20px;margin:2px 0;}
+  #fairGames .fair-cta {padding:5px 12px;margin-top:6px;}
+}
+#sportUI {position:absolute;inset:0;display:grid;align-content:center;justify-items:center;pointer-events:none;}
+#sportUI button {touch-action:manipulation;}
+#sportUI section,#sportUI.practice-board {pointer-events:auto;color:#fffae9;background:#123939f5;border-radius:20px;box-shadow:0 12px 36px #061e2680;border:2px solid #fff0bd70;}
+#sportUI h3 {margin:0 0 8px;font-size:clamp(20px,3vw,27px);line-height:1.15;}
+#sportUI section {width:min(560px,94%);padding:clamp(13px,2.7vw,24px);text-align:center;max-height:calc(100dvh - 140px);overflow:auto;}
+#sportUI .teams {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:15px 0;}
+#sportUI .teams button {display:grid;gap:6px;align-content:start;color:white;background:#ac382d;border:3px solid transparent;border-radius:14px;padding:13px 6px;}
+#sportUI .teams button+button {background:#205b96;}
+#sportUI .teams button[aria-pressed=true] {border-color:#ffdc72;box-shadow:0 0 0 2px #8a6e3d;}
+#sportUI .teams b {font-size:20px;}
+#sportUI .teams span {font-size:12px;font-weight:500;overflow-wrap:anywhere;}
+#sportUI .teams button:disabled {opacity:.65;}
+#sportUI .tug-info {color:#ffe194;font-weight:700;}
+#sportUI .tug-start {margin-top:13px;padding:11px 19px;border-radius:12px;background:#ffd675;color:#422917;}
+.tug-meter {position:absolute;bottom:17%;display:flex;align-items:center;gap:11px;border-radius:30px;padding:6px 16px;background:#163635ed;color:white;}
+.tug-meter div {width:min(38vw,260px);height:9px;background:linear-gradient(90deg,#ed5045 50%,#439ce8 50%);position:relative;border-radius:6px;}
+.tug-meter i {position:absolute;width:12px;height:22px;top:-7px;transform:translateX(-50%);background:#ffe696;border:2px solid white;border-radius:5px;}
+#sportUI.practice-board {inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(780px,96vw);max-height:calc(100dvh - 138px);overflow:auto;align-content:start;padding:clamp(12px,2.4vw,26px);background:linear-gradient(135deg,#164a3f,#13372f);text-align:center;}
+.bench-label {font-weight:800;font-size:clamp(10px,1.35vw,13px);letter-spacing:.09em;color:#ffdb7b;margin-bottom:13px;}
+#sportUI .blueprint,#sportUI .tray {display:grid;grid-template-columns:repeat(5,1fr);width:100%;gap:4px;}
+#sportUI .tray {padding:8px;gap:9px;background:#0b2723;border-radius:12px;margin:15px 0;}
+#sportUI.practice-board button {position:absolute;inset:0;padding:0;background:#407062;color:white;border-radius:9px;width:100%;height:100%;border:1px solid #f6ecce40;}
+#sportUI.practice-board button:enabled:hover {background:#537e6b;outline:2px solid #ffdd87;}
+#sportUI.practice-board button:disabled {cursor:default;background:none;border-color:transparent;}
+#sportUI.practice-board button b {display:block;background:#173b33;color:#ffe186;font-weight:750;border-radius:6px;padding:1px 5px;margin:auto;width:max-content;font-size:clamp(13px,2vw,18px);}
+#sportUI.practice-board :is(.blueprint,.tray)>div {position:relative;background:#ffffff0c;border-radius:9px;height:clamp(86px,19vh,148px);}
+#sportUI.practice-board .blueprint>div.next {outline:3px dashed #ffda78;}
+#sportUI.practice-board svg {overflow:hidden;display:block;width:100%;height:calc(100% - 34px);}
+#sportUI .blueprint>div>svg {opacity:.18;filter:grayscale(1);}
+#sportUI.practice-board p {font-size:14px;color:#f3edcf;}
+@media(max-height:520px){
+  #sportUI.practice-board {width:min(550px,92vw);padding:8px;}
+  #sportUI.practice-board :is(.blueprint,.tray)>div {height:69px;}
+  #sportUI .tray {margin:6px 0;padding:3px;}
+  .bench-label,#sportUI.practice-board p {display:none;}
+  #sportUI section {font-size:13px;padding:9px;}
+  #sportUI .teams {margin:6px 0;}
+  #sportUI .teams button {padding:4px;gap:1px;}
+  .tug-meter {bottom:14%;}
+}
+

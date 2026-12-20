@@ -27,7 +27,7 @@ export function createCampusProp(kind, color = { tea: 0xc49a6c, soda: 0xb94734, 
   return prop;
 }
 
-export function createCampusActivities({ scene, camera, renderer, walker, keys, post, getPlayer, getRoom, getProfile, floor, notice, mobile, sound, outdoorOpen, setFace, openTravel, pickupClearance, resetInput, faceHorse, collides, positionCamera, playerBox }) {
+export function createCampusActivities({ scene, camera, renderer, walker, keys, post, getPlayer, getRoom, getProfile, floor, notice, mobile, sound, outdoorOpen, setFace, openTravel, pickupClearance, resetInput, animatePlayerGait, faceHorse, collides, positionCamera, playerBox }) {
   const prompt = document.querySelector('#campusActions');
   const action = prompt.querySelector('button');
   const secondary = document.querySelector('#campusSecondary');
@@ -84,7 +84,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
   let photoUrl;
   let viewingNotes = 0;
   const voter = loadVoter();
-  const secret = createSecretQuest({ scene, camera, walker, keys, getPlayer, floor, outdoorOpen, sound, addTarget, notice });
+  const secret = createSecretQuest({ scene, camera, walker, keys, getPlayer, floor, outdoorOpen, sound, addTarget, notice, resetInput, animatePlayerGait });
   const horseDialogue = createGateHorseDialogue({
     secretEnabled: () => getProfile()?.secret === true,
     revealClue: secret.revealClue,
@@ -851,7 +851,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
     // Classroom doors and desks reuse the regular movement and interaction loop.
     classrooms.update(dt, started && !indoors);
     flowers.update(dt, time, started);
-    secret.update(started, Boolean(indoors || seated || ceremony || dialog.open || horseDialogue.modalOpen || flowers.giving));
+    secret.update(dt, started, Boolean(indoors || seated || ceremony || dialog.open || horseDialogue.modalOpen || flowers.giving));
     const now = performance.now();
     if (currentEmote && now >= emoteUntil) { currentEmote.removeFromParent(); currentEmote = undefined; }
     for (const door of doors) {
@@ -1162,8 +1162,13 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
 
   return {
     init, update, click, handleKey, openTravel, openProgress, openAudio, registerNpc, registerGateHorse, talk,
+    registerSports(tables,rope,enter) {
+      tables.forEach((table,i)=>addTarget(table,'[E] Tháo lắp mô hình · Bàn '+(i+1),2.55,
+        ()=>enter('practice',i+1),{key:'KeyE',icon:'🧩',preferAction:true,priority:()=>3}));
+      addTarget(rope,'[E] Kéo co · 10 đấu 10',3.6,()=>enter('tug'),{key:'KeyE',icon:'🪢',preferAction:true,priority:()=>3});
+    },
     registerFestival(sign, open) {
-      addTarget(sign, '[E] Vào Hội hè Phượng Đỏ', 4.5, open, { key: 'KeyE', clickable: true, icon: '✿' });
+      addTarget(sign, '[E] Vào Hội thao Phượng Đỏ', 4.5, open, { key: 'KeyE', clickable: true, icon: '✿' });
     },
     classrooms,
     leaveSeat, resetParkingConnection, horseDialogue,
@@ -1173,6 +1178,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
     registerFlowerTeacher: flowers.registerTeacher, flowersProfileChanged: flowers.profileChanged,
     registerSecretGuard: secret.registerGuard, registerSecretVendor: secret.registerVendor,
     revealSecretClue: secret.revealClue, secretProfileChanged: secret.profileChanged,
+    get guardBusy() { return secret.guardBusy; },
     get trafficWarningActive() { return secret.trafficWarningActive; },
     get blocksMovement() { return Boolean(captured || seated || parkingPending || classrooms.blocked || ceremony || dialog.open || horseDialogue.modalOpen || flowers.giving || secret.climbing); },
     get cameraOverride() { return Boolean(captured || seated || classrooms.blocked || ceremony || secret.climbing); },

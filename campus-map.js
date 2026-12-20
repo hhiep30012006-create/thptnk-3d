@@ -6,17 +6,24 @@ const zones = [
     areas: [[-150, 3, 45, 9.5], [45, -9, 128, 8]], anchor: [-34, 6], pad: [7.5, .35, 5.2, Math.PI] },
   { id: 'gate', name: 'Cổng trường THPT Nguyễn Khuyến', short: 'Cổng', icon: '🚪',
     areas: [[-4, -11, 18, 3]], anchor: [-12, -6], pad: [7.5, .35, -5.7, 0] },
+  { id:'practice', name:'Sân học Giáo dục quốc phòng', short:'Quốc phòng', icon:'🪖',
+    areas:[[-31,-61,-18,-48]],labelAt:[-108,-35],anchor:[-26,-54.3],pad:[-23.95,.34,-54.3,Math.PI/2] },
+  { id:'tug', name:'Sân kéo co', short:'Kéo co', icon:'🪢',
+    areas:[[-6,-46,16,-40]],labelAt:[84,-42],anchor:[4.7,-43],pad:[4.7,.34,-40.65,0] },
   { id: 'monument', name: 'Tượng đài cụ Nguyễn Khuyến', short: 'Tượng đài', icon: '🕯',
     areas: [[-31, -43, -17, -30], [20, -61, 31, -51]], anchor: [25.2, -53.4], pad: [25.2, .34, -53.4, 0] },
   { id: 'stage', name: 'Sân khấu chính & Quảng trường 20/11', short: 'Sân khấu', icon: '🎭',
     areas: [[-3, -69, 18, -61], [-16, -46, 4, -28]], anchor: [10, -83], pad: [6.9, .34, -64, 0] },
   { id: 'pond', name: 'Bờ hồ cá & khu ghế đá', short: 'Hồ cá', icon: '🐟',
     areas: [[11, -26, 44, -7]], anchor: [52, -15], pad: [17.5, .34, -16, -Math.PI / 2] },
-  { id: 'field', name: 'Sân bóng đá', short: 'Sân bóng', icon: '⚽',
-    areas: [[-27, -158, 40, -115]], anchor: [6, -135], pad: [-15, .43, -135, -Math.PI / 2] },
+  { id: 'volley', name: 'Sân bóng chuyền', short: 'Bóng chuyền', icon: '🏐',
+    areas: [[-55.14,-142.69,-38.04,-109.51]], anchor: [-46.59,-126.1], pad: [-46.59,.41,-115,0] },
+  { id: 'field', name: 'Sân bóng đá và đường chạy', short: 'Sân bóng', icon: '⚽',
+    areas: [[-34, -164.5, 46.4, -107.1]], anchor: [6, -135], pad: [-15, .43, -135, -Math.PI / 2] },
   { id: 'classrooms', name: 'Hành lang và phòng học', short: 'Dãy lớp học', icon: '📚',
-    areas: [[-34, -84, -3, -69], [-46, -60, -34, -25], [47, -61, 59, -27],
-      [-53, -84, -34, -60], [0, -84, 42, -69], [43.45, -103.6, 64.82, -85], [46.68, -85, 49.14, -83], [46.68, -83, 64.9, -61.4]],
+    areas: [[-34, -82.5, 1.3, -70.4], [-46, -60.65, -34, -25.65],
+      [-53, -83.1, -34, -60.65], [1.3, -84.25, 42.83, -70.4],
+      [42.83, -84.17, 63.27, -23.75]],
     anchor: [-49, -60], pad: [-11, 1.1, -71.0, 0] },
   parkingZone
 ];
@@ -90,7 +97,8 @@ export function createCampusMap({ active, userClass, player, yaw, indoors, playe
       const normal = new THREE.Vector3(0, 0, 1).transformDirection(sign.matrixWorld);
       const name = sign.userData.name || sign.name;
       const level = name.match(/P(\d)\d{2}$/)?.[1];
-      const wing = name.includes('West') ? 'Dãy Tây' : name.includes('East') ? 'Dãy Đông'
+      const wing = name.includes('West rear') ? 'Góc Tây' : name.includes('East rear') ? 'Góc Đông'
+        : name.includes('West') ? 'Dãy Tây' : name.includes('East') ? 'Dãy Đông'
         : name.includes('North') ? 'Dãy Bắc' : name.includes('C1') ? 'Dãy C1' : 'Dãy C2';
       const title = ({ 'TỰ NHIÊN': 'Tự nhiên', 'XÃ HỘI': 'Xã hội' })[label] ?? label;
       const subject = !/^1[012]/.test(label);
@@ -99,7 +107,7 @@ export function createCampusMap({ active, userClass, player, yaw, indoors, playe
       // The plaques are 2.56 m above the floor. Probe the real surface on arrival.
       point.y -= 2.56;
       const angle = Math.atan2(normal.x, normal.z);
-      directory.push({ label, title, detail, group: subject ? 'Phòng bộ môn' : 'Khối ' + label.slice(0, 2),
+      directory.push({ label, title, detail, wing, level, group: subject ? 'Phòng bộ môn' : 'Khối ' + label.slice(0, 2),
         name: (subject ? 'Phòng ' : 'Lớp ') + title + ' · ' + detail,
         point, angle, normal });
     });
@@ -132,20 +140,25 @@ export function createCampusMap({ active, userClass, player, yaw, indoors, playe
 
   roomSelect.onchange = selectRoom;
   roomGo.onclick = () => {
-    const room = rooms.get(roomSelect.value);
-    if (!room || !overlay.open || !canOpen() || fadeInProgress) return;
+    if (overlay.open) goToRoom(roomSelect.value);
+  };
+  function goToRoom(label) {
+    const room = rooms.get(label);
+    if (!room || !active() || !canOpen() || fadeInProgress) return false;
     for (const offset of [0, -.35, .35]) {
       const dest = room.point.clone().addScaledVector(room.normal, offset);
       const y = floor(dest.x, dest.z, dest.y, .3);
       if (y === null || Math.abs(y - dest.y) > .3) continue;
       dest.y = y;
       if (outdoorOpen(dest)) {
+        roomSelect.value = label;
         arrive(room, dest, room.angle);
-        return;
+        return true;
       }
     }
     message.textContent = 'Lối vào phòng đang bị chắn. Bạn hãy chọn phòng khác.';
-  };
+    return false;
+  }
 
   function button(zone, mapMarker) {
     const element = document.createElement('button');
@@ -161,7 +174,24 @@ export function createCampusMap({ active, userClass, player, yaw, indoors, playe
       text.className = 'map-point-label';
       element.append(icon, text);
       element.setAttribute('aria-label', zone.name);
-      position(element, ...zone.anchor);
+      position(element, ...(zone.labelAt || zone.anchor));
+      if(zone.labelAt){
+        // Keep both labels away from the player and the nearby classroom markers.
+        const ns='http://www.w3.org/2000/svg';
+        const leader=document.createElementNS(ns,'svg');
+        leader.setAttribute('viewBox','0 0 100 100');
+        leader.setAttribute('aria-hidden','true');
+        leader.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+        const line=document.createElementNS(ns,'path');
+        const xy=([x,z])=>left(x)+' '+top(z);
+        line.setAttribute('d','M'+xy(zone.labelAt)+' L'+xy(zone.anchor));
+        line.setAttribute('stroke','#ffe4a1');line.setAttribute('stroke-width','.28');
+        const dot=document.createElementNS(ns,'circle');
+        dot.setAttribute('cx',left(zone.anchor[0]));dot.setAttribute('cy',top(zone.anchor[1]));
+        dot.setAttribute('r','.68');dot.setAttribute('fill','#ffe4a1');
+        dot.setAttribute('stroke','#523424');dot.setAttribute('stroke-width','.25');
+        leader.append(line,dot);board.append(leader);
+      }
     } else {
       element.textContent = zone.icon + ' ' + zone.short;
       element.setAttribute('aria-label', zone.name);
@@ -385,7 +415,8 @@ export function createCampusMap({ active, userClass, player, yaw, indoors, playe
 
   close.onclick = dismiss;
   overlay.addEventListener('close', stopInput);
-  return { prepareRooms, start, stop, open, toggle() { if (overlay.open) dismiss(); else open(); },
+  return { prepareRooms, start, stop, open, goToRoom, toggle() { if (overlay.open) dismiss(); else open(); },
+    get directory() { return [...rooms.values()]; },
     placeNpc(name, point) {
       const marker = npcMarkers.get(name);
       if (marker) position(marker, point.x, point.z);

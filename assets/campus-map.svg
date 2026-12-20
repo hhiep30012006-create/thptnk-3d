@@ -4,25 +4,31 @@
 <rect width="1024" height="1024" fill="url(#base)"/><rect x="30" y="30" width="964" height="964" fill="url(#grid)" stroke="#d4b983" stroke-opacity=".48" rx="25"/>
 <g font-family="system-ui,sans-serif" fill="#dec494"><text x="73" y="93" font-size="32" font-weight="750">THPT NGUYỄN KHUYẾN</text><text x="75" y="124" font-size="17">Sơ đồ khuôn viên</text></g>
 <g transform="translate(925 117)" fill="#fae1a7"><path d="M0-31 12 8 0 3-12 8Z"/><text x="0" y="-44" text-anchor="middle" font-family="system-ui" font-weight="700" font-size="17">B</text></g>
-<polygon points="411.4,311.4 716.4,311.4 729.4,325.2 722.9,370.2 732.6,439.4 732.6,473.9 771.6,480.9 778.1,532.8 823.5,577.7 891.6,622.7 894.9,688.4 924.1,726.5 953.3,792.2 956.5,847.6 920.8,878.7 865.7,889.1 836.5,878.7 791,840.6 748.9,816.4 709.9,806.1 622.3,802.6 515.2,806.1 469.8,826.8 336.8,826.8 330.3,861.4 291.4,885.6 229.7,882.2 194,857.9 184.3,819.9 184.3,785.3 200.5,754.2 233,740.3 262.2,740.3 278.4,750.7 278.4,764.5 252.4,750.7 220,719.6 200.5,702.3 197.3,681.5 164.8,681.5 116.1,685 80.4,674.6 77.2,633.1 80.4,546.6 77.2,467 106.4,439.4 294.6,439.4 330.3,463.6 333.5,574.3 310.8,626.2 310.8,646.9 336.8,664.2 366,671.1 379,657.3 379,390.9 395.2,342.5 362.7,342.5 359.5,214.5 388.7,190.3 460.1,166.1 680.7,166.1 687.2,183.4 687.2,307.9" fill="#415b52" stroke="#9ca387" stroke-width="2" opacity=".88"/>
+<polygon points="716.4,311.4 761.8,322.1 761.8,480.9 771.6,480.9 778.1,532.8 823.5,577.7 891.6,622.7 894.9,688.4 924.1,726.5 953.3,792.2 956.5,847.6 920.8,878.7 865.7,889.1 836.5,878.7 791,840.6 748.9,816.4 709.9,806.1 622.3,802.6 515.2,806.1 469.8,826.8 336.8,826.8 330.3,861.4 291.4,885.6 229.7,882.2 194,857.9 184.3,819.9 184.3,785.3 200.5,754.2 233,740.3 262.2,740.3 278.4,750.7 278.4,764.5 252.4,750.7 220,719.6 200.5,702.3 197.3,681.5 164.8,681.5 116.1,685 80.4,674.6 77.2,633.1 80.4,546.6 77.2,467 106.4,439.4 294.6,439.4 330.3,463.6 333.5,574.3 310.8,626.2 310.8,646.9 336.8,664.2 366,671.1 379,657.3 379,390.9 395.2,342.5 362.7,342.5 359.5,214.5 388.7,190.3 440.6,159.1 476.3,141.8 664.5,141.8 693.7,155.7 704.6,183.4 704.6,307.9" fill="#415b52" stroke="#9ca387" stroke-width="2" opacity=".88"/>
 <rect x="375.7" y="193.7" width="311.5" height="138.4" rx="4" fill="#3e6854" stroke="#a3b89d" stroke-width="2"/>
-<rect x="463.3" y="169.5" width="214.2" height="155.7" rx="4" fill="#58856a" stroke="#c8cfaa" stroke-width="2"/>
-<polyline points="570.4,169.5 570.4,325.2" fill="none" stroke="#c8cfaa" stroke-width="2"/>
-<circle cx="570.4" cy="252.5" r="19" stroke="#c8cfaa" stroke-width="2" fill="none"/>
+<g aria-label="Sân bóng chuyền" transform="translate(399.76 279.87) scale(3.245 3.46)">
+<rect x="-8.55" y="-16.59" width="17.1" height="33.18" fill="#288b88"/>
+<rect x="-4.5" y="-9" width="9" height="18" fill="#d97e4f" stroke="ivory" stroke-width=".4"/>
+<path d="M-4.5 -3H4.5 M-4.5 3H4.5 M-5.1 0H5.1" stroke="ivory" stroke-width=".4"/>
+</g>
+<g aria-label="Đường chạy bê tông quanh sân bóng">
+<rect x="446.10" y="153.51" width="249.85" height="186.12" rx="37.31" ry="39.78" stroke="#c6c8c4" stroke-width="10" fill="none"/>
+<rect x="472.90" y="179.30" width="196.24" height="134.54" rx="3" fill="#58856a" stroke="#c8cfaa" stroke-width="2"/>
+<path d="M571.0,179.3 V313.84" fill="none" stroke="#c8cfaa" stroke-width="2"/>
+<circle cx="571.02" cy="246.57" r="19" stroke="#c8cfaa" stroke-width="2" fill="none"/>
+</g>
 <polygon points="440.6,643.5 440.6,473.9 450.3,463.6 687.2,463.6 693.7,626.2 609.3,678.1 544.4,678.1" fill="#657d67" stroke="#99ac87" stroke-width="2"/>
 <rect x="437.1" y="643.5" width="101.3" height="29.0" rx="4" fill="#cda075" stroke="#f1c794" stroke-width="2"/>
 <g fill="#cda075" stroke="#f1c794" stroke-width="2">
 <rect x="402" y="506" width="37" height="121" rx="4"/>
 <rect x="380" y="426" width="59" height="80" rx="4"/>
-<rect x="704" y="506" width="36" height="121" rx="4"/>
 <rect x="439" y="431" width="116" height="40" rx="4"/>
 <rect x="555" y="431" width="132" height="40" rx="4"/>
-<rect x="687" y="462" width="17" height="9"/>
+<rect x="685.7" y="462.5" width="4.3" height="8.5"/>
 </g>
-<g id="north-wing" fill="#cda075" stroke="#f1c794" stroke-width="2">
-<rect x="702.4" y="423" width="59.1" height="80.6" rx="3"/>
-<rect x="702.4" y="415" width="8.4" height="10"/>
-<rect x="691.9" y="357.7" width="69.4" height="64.2" rx="3"/>
+<g id="east-row" fill="#cda075" stroke="#f1c794" stroke-width="2">
+<rect x="689.9" y="424.9" width="66.3" height="209" rx="3"/>
+<path d="M690 494.2H756 M690 564.8H756"/>
 </g>
 <rect x="550.3" y="471" width="45.1" height="22.2" rx="4" fill="#b17b61" stroke="#f4c099" stroke-width="2"/>
 <rect x="512" y="563.9" width="22.7" height="41.9" rx="4" fill="#727ca2" stroke="#b6c3d8" stroke-width="2"/>
@@ -48,7 +54,9 @@
 <text x="497" y="456">DÃY C1</text>
 <text x="620" y="456">DÃY C2</text>
 <text transform="translate(426 565) rotate(-90)">DÃY TÂY</text>
-<text transform="translate(727 565) rotate(-90)">DÃY ĐÔNG</text>
-<text x="727" y="395">BẮC</text>
+<text transform="translate(723 597)" font-size="12">DÃY<tspan x="0" dy="15">ĐÔNG</tspan></text>
+<text x="723" y="456" font-size="12">DÃY<tspan x="723" dy="15">BẮC</tspan></text>
+<text x="723" y="526" font-size="12">GÓC<tspan x="723" dy="16">ĐÔNG</tspan></text>
+<text x="409" y="461" font-size="12">GÓC<tspan x="409" dy="16">TÂY</tspan></text>
 </g>
 </g></svg>

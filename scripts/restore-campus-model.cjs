@@ -4,10 +4,10 @@ const { createHash } = require('node:crypto');
 const { brotliCompressSync, constants } = require('node:zlib');
 
 const root = path.resolve(__dirname, '..');
-const output = path.join(root, 'assets', 'Nguyenkhuyen1989-LoiThongC2.glb');
+const output = path.join(root, 'assets', 'Nguyenkhuyen1989-BongChuyen.glb');
 const splitDirectory = path.join(root, 'release-assets');
-const expectedBytes = 51_495_000;
-const expectedHash = '8d54b2b5ae39c95dd9022580d3572f022626d30ec11e888b750cb813c48e3f57';
+const expectedBytes = 39_113_524;
+const expectedHash = 'ba773794ba4fd62bb2a9d3b9a02603d95ab9febdac48b64202014f44b805cb62';
 const hashFile = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
 // Rebuild the exact GLB during npm ci, before Render starts the server.
@@ -20,7 +20,7 @@ if (fs.existsSync(output) && fs.statSync(output).size === expectedBytes && hashF
   try {
     const handle = fs.openSync(temporary, 'wx');
     try {
-      for (let index = 0; index < 24; index++) {
+      for (let index = 0; index < 19; index++) {
         const suffix = String(index).padStart(2, '0');
         const chunk = fs.readFileSync(path.join(splitDirectory, `Nguyenkhuyen1989.part-${suffix}`));
         fs.writeFileSync(handle, chunk);

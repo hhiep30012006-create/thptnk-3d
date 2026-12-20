@@ -34,6 +34,7 @@ const MAX_SSE_BUFFER_BYTES = 256 * 1024;
 const CLIENT_TIMEOUT_MS = 45_000;
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
@@ -184,8 +185,51 @@ function broadcast(room, eventName, value, excludeId = '') {
   }
 }
 
+const tugRooms = new Map();
+function leaveTug(client) {
+  const match = client.tug;
+  if (!match) return;
+  match.players.delete(client.id);
+  if (!match.players.size && tugRooms.get(client.room) === match) tugRooms.delete(client.room);
+  client.tug = null;
+}
+
+async function handleTug(client,body,response) {
+  const {newMatch,advance,act,snapshot} = await import('./assets/tug-rules.mjs');
+  const now = Date.now();
+  if (!clients.has(client.id)) return sendJson(response,403,{error:'Hãy kết nối lại.'});
+  client.lastSeen = now;
+  if (body.action === 'leave') {
+    if (client.tugTicket === body.ticket) leaveTug(client);
+    return sendJson(response,200,{ok:true});
+  }
+  let match = tugRooms.get(client.room);
+  if (match) advance(match,now);
+  // A finished room can host a rematch without losing the last result for slower clients.
+  if (body.action === 'join') {
+    if (!match || match.winner !== null) {
+      match = newMatch(now);
+      tugRooms.set(client.room, match);
+    }
+    if (client.tug && client.tug !== match) leaveTug(client);
+  } else if (client.tug && client.tugTicket === body.ticket) {
+    match = client.tug;
+  } else if (body.action !== 'watch') {
+    return sendJson(response,409,{error:'Chọn lại đội để tham gia.'});
+  }
+  if (!match || (body.action==='watch' && match.winner!==null)) match=newMatch(now);
+  const error=act(match,client.id,client.profile.name,body.action,body.side,now);
+  if (error) return sendJson(response,409,{error});
+  if (body.action==='join') {
+    client.tug=match;
+    client.tugTicket=body.ticket;
+  }
+  sendJson(response,200,snapshot(match,client.id,now));
+}
+
 function removeClient(client) {
   if (!client || !clients.has(client.id)) return;
+  leaveTug(client);
   clients.delete(client.id);
   const roomSet = clientsByRoom.get(client.room);
   roomSet?.delete(client);
@@ -477,6 +521,13 @@ async function handleApi(request, response, url) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     sendJson(response, 400, { error: 'Dữ liệu không hợp lệ.' });
     return;
+  }
+
+  if (url.pathname === '/api/tug') {
+    const client = getClient(body);
+    if (!client?.joined) return sendJson(response,403,{error:'Hãy vào trường trước.'});
+    if (typeof body.ticket !== 'string' || body.ticket.length > 80) return sendJson(response,400,{error:'Thiếu mã trận.'});
+    return handleTug(client,body,response);
   }
 
   if (url.pathname === '/api/parking/seat') {

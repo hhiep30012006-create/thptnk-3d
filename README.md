@@ -6,7 +6,7 @@
 - `app.js`: tải mô hình GLB, tạo nhân vật, điều khiển đi lại, bản đồ nhỏ và giới hạn di chuyển theo ranh đỏ.
 - `style.css`: giao diện máy tính và điện thoại.
 - `server.js`: máy chủ phục vụ trang web, chat chung và đồng bộ nhân vật qua mạng nội bộ.
-- `assets/Nguyenkhuyen1989-LoiThongC2.glb` là mô hình game. Lệnh `npm ci` ghép tệp từ `release-assets` và kiểm tra SHA-256.
+- `assets/Nguyenkhuyen1989-BongChuyen.glb` là mô hình game. Lệnh `npm ci` ghép tệp từ `release-assets` và kiểm tra SHA-256.
 
 ## Chạy thử trên máy
 

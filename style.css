@@ -923,3 +923,31 @@ body.donate-open { overscroll-behavior: none; }
   .profile-footer .privacy { grid-row: 3; }
   .profile-footer .error { grid-row: 1; }
 }
+
+/* Gate chase and the in-game report */
+#guardCaption {
+  position:absolute; left:50%; bottom:12%; transform:translateX(-50%); z-index:15;
+  width:max-content; max-width:92vw; padding:11px 18px; border-radius:13px;
+  color:#fff4ce; background:#271c16ed; box-shadow:0 4px 24px #25120844;
+  font-weight:700; font-size:clamp(14px,2vw,18px); text-align:center; pointer-events:none;
+}
+body.guard-scene > :not(#guardCaption,#guardOffice,#stage) {visibility:hidden!important;}
+body.guard-scene #stage > :not(canvas) {visibility:hidden!important;}
+@media(prefers-reduced-motion:no-preference) {
+  body.guard-scene.guard-cut #stage {animation:officeCut .56s ease-in-out;}
+  @keyframes officeCut {0%,100% {filter:none;} 48%,53% {filter:brightness(.06);}}
+}
+#guardOffice {
+  color:#223f40; border:0; border-top:6px solid #9f3529; border-radius:15px;
+  background:#fffbef; width:min(444px,94vw); max-height:92dvh; padding:clamp(18px,4vw,30px);
+  box-shadow:0 18px 80px #150c0766; line-height:1.45; font-size:15px;
+}
+#guardOffice::backdrop {background:#10232570;}
+#guardOffice h2 {margin:12px 0 0;font:700 32px Georgia,serif;}
+#guardOffice .report-stamp {display:inline-block;color:#94271d;background:#ffe5d8;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;border-radius:6px;padding:6px 10px;margin:0;}
+#guardOffice .report-place {margin:4px 0 16px;padding-bottom:15px;border-bottom:1px solid #d6cdb7;color:#5d706e;}
+#reportStudent {font-weight:750;overflow-wrap:anywhere;}
+#reportText {font:inherit;font-size:16px;width:100%;resize:vertical;min-height:76px;border:1px solid #cebda3;border-radius:8px;background:#fffefa;color:#173955;padding:10px;margin:7px 0;}
+#reportText:focus {outline:2px solid #397767;}
+#reportExample {font:inherit;font-size:14px;font-weight:650;background:transparent;border:none;padding:3px 0;color:#176458;cursor:pointer;text-decoration:underline;}
+#guardOffice .primary {margin-top:12px;}
