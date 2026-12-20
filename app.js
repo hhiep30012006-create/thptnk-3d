@@ -822,14 +822,14 @@ const festival = createFestival({
 let roadImpact = null;
 const rides = createRides({
   scene, walker, post: roomPost, identity: () => roomJoined ? roomId : '',
-  notice: showToast, sound, resetInput: resetPlayerInput, mobile, settle: settlePlayerGait,
+  notice: showToast, sound, resetInput: resetPlayerInput, mobile, settle: settlePlayerGait, walk: animatePlayerGait,
   floor: findWalkSurface, collides: collidesAt,
   canUse: () => started && !roadImpact && !activities.blocksMovement && !activities.insideClassroom
     && !campusMap.blocking && !presence.open && !festival.active && hudChat.hidden
 });
 const traffic = createCampusTraffic({
   scene, walker, sound, radius: PLAYER_RADIUS,
-  qualifies: () => !campusMap.blocking && !presence.open && !festival.active
+  qualifies: () => !rides.passenger && !rides.pending && !campusMap.blocking && !presence.open && !festival.active
     && !activities.blocksMovement && !activities.insideClassroom,
   nudge: (x, z) => {
     resetPlayerInput();
@@ -3369,7 +3369,7 @@ async function connectRoom() {
 }
 
 function updateRoomNetwork(dt) {
-  if(!started||!roomJoined||!roomId) return;
+  if(!started||!roomJoined||!roomId||rides.passenger||rides.pending) return;
   roomSendClock+=dt;
   const current={x:walker.x,y:walker.y,z:walker.z,yaw:walker.yaw,deskPose:activities.classrooms.pose,prop:avatar?.userData.flowerBouquet?.name || avatar?.userData.campusProp?.name || ''};
   const changed=!lastRoomPosition
@@ -3416,10 +3416,11 @@ document.addEventListener('visibilitychange', () => syncRoomPresence(true));
 window.addEventListener('pagehide', () => disconnectRoom(true));
 window.addEventListener('pageshow', event => { if (event.persisted && started && !roomJoined) void connectRoom(); });
 
-function updateRemotePlayers(dt,time) {
+function updateRemotePlayers(dt) {
   const alpha=1-Math.exp(-dt*16);
   const bubbleNow=performance.now();
   for(const remote of remotePlayers.values()){
+    if (rides.isPassenger(remote.id)) continue;
     if (remote.ridePosition) remote.root.position.copy(remote.ridePosition);
     remote.root.position.x=THREE.MathUtils.lerp(remote.root.position.x, remote.target.x, alpha);
     remote.root.position.z=THREE.MathUtils.lerp(remote.root.position.z, remote.target.z, alpha);
@@ -3455,8 +3456,24 @@ function updateRemotePlayers(dt,time) {
     if (remote.ride) {
       remote.ridePosition ??= new THREE.Vector3();
       remote.ridePosition.copy(remote.root.position);
-      rides.pose(remote.ride, remote.root, Math.min(remaining * 14, remote.gaitSpeed || 0), dt);
+      remote.root.position.y = remote.renderY;
+      rides.pose(remote.ride, remote.root, Math.min(remaining * 14, remote.gaitSpeed || 0), dt, remote.id);
     } else remote.ridePosition = null;
+  }
+  if (rides.passenger) rides.posePassenger(roomId, avatar, dt, true);
+  for (const remote of remotePlayers.values()) {
+    const seat = rides.posePassenger(remote.id, remote.root, dt);
+    if (!seat) continue;
+    remote.ridePosition = null;
+    remote.target.copy(seat);
+    remote.renderY = seat.y;
+    remote.targetYaw = seat.yaw;
+  }
+}
+
+function updatePlayerLabels() {
+  const bubbleNow=performance.now();
+  for (const remote of remotePlayers.values()) {
     const anchor=projectedLabel.copy(remote.root.position).setY(remote.root.position.y + 2.12).project(camera);
     const onScreen=anchor.z>-1&&anchor.z<1&&anchor.x>-1.15&&anchor.x<1.15&&anchor.y>-1.1&&anchor.y<1.1;
     const tagOpacity = 1 - cameraController.overviewWeight * THREE.MathUtils.smoothstep(remote.root.position.distanceToSquared(camera.position), 45 ** 2, 72 ** 2);
@@ -4040,7 +4057,7 @@ function animatePlayerGait(root, dt, speed, running, grounded) {
 
 function movePlayer(dt, time) {
   if (!started || !avatar) return;
-  if (rides.pending) return;
+  if (rides.pending || rides.passenger) return;
   if (festival.active || presence.open || campusMap.blocking || activities.blocksMovement) {
     roadImpact = null;
     if (!activities.guardBusy && avatar.userData.gait.amount > .001) {
@@ -4118,7 +4135,7 @@ function movePlayer(dt, time) {
   avatar.rotation.y = walker.yaw + Math.PI;
   if (rides.key) {
     avatar.position.y = walker.y;
-    rides.pose(rides.key, avatar, groundDistance / Math.max(dt,.001), dt);
+    rides.pose(rides.key, avatar, groundDistance / Math.max(dt,.001), dt, roomId);
   }
 
 }
@@ -4267,6 +4284,7 @@ renderer.setAnimationLoop(() => {
   } else {
     movePlayer(dt, clock.elapsedTime);
   }
+  updateRemotePlayers(dt);
   if (started && clock.elapsedTime >= nextAmbience) {
     nextAmbience = clock.elapsedTime + .20;
     sound.applyAmbience();
@@ -4296,7 +4314,7 @@ renderer.setAnimationLoop(() => {
   updateGateHorse(dt, clock.elapsedTime, checkNameTags);
   updateCampusNpcs(clock.elapsedTime, dt, checkNameTags);
   updateRoomNetwork(dt);
-  updateRemotePlayers(dt,clock.elapsedTime);
+  updatePlayerLabels();
   updateCampusShadows(clock.elapsedTime);
   updateCampusVisibility();
   renderer.render(scene,camera);

@@ -23,3 +23,9 @@ for (const row of [0, 1]) {
 export const inMainGate = (x, z) => x > 3.48 && x < 11.28 && z > -8.7 && z < -2.15;
 export const nearSideGate = (x, z) => Math.abs(x - 64.16) < 4.25 && Math.abs(z + 3.88) < 3.8;
 export const returnMs = 30000;
+
+// The driver leads the bike on foot through the main gate.
+export function rearPosition({ x, y, z, yaw }) {
+  const back = inMainGate(x, z) ? 1.02 : .65;
+  return { x: x + back * Math.sin(yaw), y, z: z + back * Math.cos(yaw), yaw };
+}

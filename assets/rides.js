@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { makeMotorbike, setParkingPose } from '../campus-parking.js';
-import { bikes, scooters, inMainGate, nearSideGate } from './ride-rules.mjs';
+import { bikes, scooters, inMainGate, nearSideGate, rearPosition } from './ride-rules.mjs';
 
 const nameOf = THREE.PropertyBinding.sanitizeNodeName;
 const distance = (a,b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -34,8 +34,9 @@ function splitGate(campus, scene) {
 }
 
 export function createRides({ scene, walker, post, identity, notice, sound, resetInput,
-  floor, collides, canUse, mobile, settle }) {
+  floor, collides, canUse, mobile, settle, walk }) {
   const fleet = new Map();
+  const passengers = new Map();
   const panel = document.querySelector('#rideControls');
   const mount = panel.querySelector('.ride-toggle');
   const gateButton = panel.querySelector('.gate-toggle');
@@ -49,11 +50,15 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
   }
   let leaves = [], gateOpen = false, fraction = 0, revision = -1;
   let key = null, pending = false, speed = 0, pushing = false, generation = 0;
+  let passenger = false, lastDriverYaw;
 
   function prepare(campus) {
     leaves = splitGate(campus, scene);
     const original = campus.getObjectByName(nameOf('Bike_02'));
     const spare = original?.clone();
+    const cushion = new THREE.Mesh(new THREE.BoxGeometry(.28,.08,.41),
+      new THREE.MeshStandardMaterial({ color: 0x373234, roughness: .92 }));
+    cushion.position.set(0,.78,-.61);
     bikes.forEach(([name,x,z], index) => {
       const model = name ? campus.getObjectByName(nameOf(name)) : spare;
       if (!model) return;
@@ -63,7 +68,7 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
       root.rotation.y = name ? Math.atan2(forward.x, forward.z) : Math.PI;
       model.position.set(0,0,0);
       model.rotation.set(0,-Math.PI/2,0);
-      root.add(model);
+      root.add(model, cushion.clone());
       scene.add(root);
       add('bike-' + index, root);
     });
@@ -100,6 +105,9 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
     if (data.gate !== gateOpen && nearSideGate(walker.x, walker.z)) sound.effect('door');
     gateOpen = data.gate;
     const active = new Map(data.vehicles.map(v => [v.key,v]));
+    const me = identity();
+    const hadPassenger = fleet.get(key)?.passenger;
+    passengers.clear();
     let mine = null;
     for (const [id, item] of fleet) {
       const state = active.get(id);
@@ -110,25 +118,43 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
         slot.mesh.instanceMatrix.needsUpdate = true;
         root.visible = Boolean(state);
       }
+      if (state?.owner && state.owner !== item.owner) item.driver = xyz(state.position);
       item.owner = state?.owner;
+      item.passenger = state?.passenger;
+      if (item.passenger) passengers.set(item.passenger, item);
       if (!state) {
         root.position.copy(item.home);
         root.rotation.y = item.angle;
       } else if (!state.owner) {
         root.position.copy(state.position);
         root.rotation.y = state.position.yaw + Math.PI;
-      } else if (state.owner === identity()) mine = id;
+      } else if (state.owner === me || state.passenger === me) mine = id;
     }
-    if (mine !== key) {
+    const behind = passengers.has(me);
+    if (mine !== key || behind !== passenger) {
+      if (passenger && !mine && active.has(key)) {
+        const stop = active.get(key).position;
+        Object.assign(walker, rearPosition(stop));
+        stepOff(-1, stop);
+        notice(active.get(key).owner ? 'Bạn đã xuống xe.' : 'Người lái đã rời xe. Bạn cũng đã xuống.');
+      }
       key = mine;
+      passenger = behind;
+      lastDriverYaw = undefined;
+      feedbackUntil = 0;
       speed = 0;
       pushing = false;
       resetInput();
       document.body.classList.toggle('driving', Boolean(key));
-      if (key) {
+      if (passenger) {
+        Object.assign(walker, rearPosition(active.get(key).position), { onGround: true, velocityY: 0 });
+        notice('Bạn đang ngồi sau. Chọn Xuống xe khi muốn rời xe.');
+      } else if (key) {
         sound.effect('parking-horn');
         notice('Tiến/lùi bằng W/S, rẽ bằng A/D hoặc dùng cần điều khiển.');
       }
+    } else if (key && !passenger && hadPassenger !== fleet.get(key).passenger) {
+      notice(hadPassenger ? 'Bạn đi cùng đã xuống xe.' : 'Có bạn vừa lên ngồi sau.');
     }
   }
   function reset() {
@@ -141,16 +167,27 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
     panel.hidden = true;
   }
   function canGate() {
-    return leaves.length && !gateOpen && nearSideGate(walker.x,walker.z) && Math.abs(walker.y) < 2;
+    return !passenger && leaves.length && !gateOpen && nearSideGate(walker.x,walker.z) && Math.abs(walker.y) < 2;
   }
   function closest() {
-    let id, best = 2.4;
+    let id, best = 2.4, shared, nearest = 2.4;
     for (const [k, item] of fleet) {
-      if (item.owner || Math.abs(item.root.position.y - walker.y) > 1.35) continue;
+      if (item.passenger || Math.abs(item.root.position.y - walker.y) > 1.35) continue;
       const d = distance(item.root.position, walker);
-      if (d < best) { best = d; id = k; }
+      if (item.owner) {
+        if (d < nearest) { nearest = d; shared = k; }
+      } else if (d < best) { best = d; id = k; }
     }
-    return id;
+    return shared ?? id;
+  }
+  function stepOff(preferred, fallback) {
+    for (const side of [preferred,-preferred]) {
+      const x = walker.x + .76 * side * Math.cos(walker.yaw);
+      const z = walker.z - .76 * side * Math.sin(walker.yaw);
+      const y = floor(x,z,walker.y,.38);
+      if (y !== null && !collides(x,z,y)) { Object.assign(walker,{x,y,z}); return; }
+    }
+    if (fallback && collides(walker.x,walker.z,walker.y)) Object.assign(walker, xyz(fallback));
   }
   async function interact(action) {
     if (pending || !canUse() || !walker.onGround) return;
@@ -160,6 +197,9 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
     if (!id) return report('Đang chờ kết nối phòng chơi…');
     const token = generation;
     const position = xyz(walker);
+    const wasPassenger = passenger;
+    const driver = fleet.get(selected)?.owner;
+    if (action === 'take' && driver) action = 'passenger';
     if (action === 'take') {
       const root = fleet.get(selected).root;
       if (!collides(root.position.x, root.position.z, root.position.y)) {
@@ -173,7 +213,7 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
     speed = 0;
     resetInput();
     try {
-      const state = await post('/api/ride', { id, action, key:selected, position }, AbortSignal.timeout(5500));
+      const state = await post('/api/ride', { id, action, key:selected, driver, position }, AbortSignal.timeout(5500));
       if (generation !== token) return;
       if (!Array.isArray(state.vehicles)) return report('Máy chủ này chưa hỗ trợ lái xe.');
       sync(state);
@@ -182,13 +222,8 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
         Object.assign(walker, position);
         report(mobile ? 'Đã lên xe · Dùng cần điều khiển' : 'Đã lên xe · W/S tiến lùi · A/D rẽ');
       }
-      if (action === 'park') {
-        for (const side of [1,-1]) {
-          const x = walker.x + .76 * side * Math.cos(walker.yaw);
-          const z = walker.z - .76 * side * Math.sin(walker.yaw);
-          const y = floor(x,z,walker.y,.38);
-          if (y !== null && !collides(x,z,y)) { Object.assign(walker,{x,y,z}); break; }
-        }
+      if (action === 'park' && !wasPassenger && !key) {
+        stepOff(1);
         notice('Đã xuống xe. Sau 30 giây không ai lấy, xe sẽ về chỗ cũ.');
       }
     } catch (error) {
@@ -230,10 +265,13 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
     move(-Math.sin(walker.yaw) * dt * speed, -Math.cos(walker.yaw) * dt * speed);
     if (Math.hypot(walker.x - beforeX,walker.z - beforeZ) < Math.abs(speed) * dt * .1) speed = 0;
   }
-  function pose(id, avatar, velocity, dt) {
+  function pose(id, avatar, velocity, dt, who) {
     const item = fleet.get(id);
-    if (!item) return;
+    if (!item || item.owner !== who) return;
     const { root } = item;
+    Object.assign(item.driver, avatar.position);
+    item.driver.yaw = avatar.rotation.y - Math.PI;
+    item.velocity = velocity;
     root.position.copy(avatar.position);
     root.rotation.y = avatar.rotation.y;
     if (inMainGate(root.position.x, root.position.z)) {
@@ -263,6 +301,32 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
       }
     }
   }
+  // Use the same interpolated driver transform for every viewer, regardless of join order.
+  function posePassenger(who, avatar, dt, local = false) {
+    const item = passengers.get(who);
+    if (!item || !avatar) return;
+    const driver = item.driver;
+    const seat = rearPosition(driver);
+    const leading = inMainGate(driver.x, driver.z);
+    if (local) {
+      pushing = leading;
+      const turn = driver.yaw - (lastDriverYaw ?? driver.yaw);
+      const yaw = lastDriverYaw === undefined ? driver.yaw : walker.yaw + Math.atan2(Math.sin(turn), Math.cos(turn));
+      Object.assign(walker, seat, { yaw });
+      lastDriverYaw = driver.yaw;
+    }
+    avatar.position.copy(seat);
+    avatar.rotation.y = driver.yaw + Math.PI;
+    if (leading) {
+      avatar.position.y += walk(avatar, dt, item.velocity || 0, false, true);
+    } else {
+      settle(avatar);
+      avatar.userData.bodyPivot.rotation.x = .06;
+      setParkingPose(avatar, 1, 1);
+      avatar.position.y += .84 - avatar.userData.gait.hipHeight;
+    }
+    return seat;
+  }
   function update(dt, started) {
     fraction = THREE.MathUtils.clamp(fraction + (gateOpen ? 1 : -1) * dt * 1.45, 0, 1);
     for (let i=0; i<leaves.length; i++) leaves[i].rotation.y = (i ? -1 : 1) * fraction * Math.PI / 2;
@@ -275,12 +339,13 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
     if (gateButton.hidden === Boolean(gate)) gateButton.hidden = !gate;
     if (mount.hidden === Boolean(key || candidate)) mount.hidden = !(key || candidate);
     if (mount.disabled !== pending) mount.disabled = gateButton.disabled = pending;
-    const caption = key ? 'Xuống xe' : candidate?.startsWith('bike-') ? 'Đi xe đạp' : candidate?.startsWith('parking-') ? 'Lái xe điện' : 'Lái xe máy';
+    const caption = key ? 'Xuống xe' : fleet.get(candidate)?.owner ? 'Ngồi sau' : candidate?.startsWith('bike-') ? 'Đi xe đạp' : candidate?.startsWith('parking-') ? 'Lái xe điện' : 'Lái xe máy';
     const label = (mobile ? '' : '[R] ') + caption;
     if (mount.textContent !== label) mount.textContent = label;
     const note = pending ? 'Đang xử lý…' : !identity() ? 'Đang chờ kết nối phòng chơi…'
       : performance.now() < feedbackUntil ? feedback
-      : key ? (pushing ? 'Đang dắt xe' : Math.round(Math.abs(speed)*3.6) + ' km/h') : '';
+      : passenger ? (pushing ? 'Đi cùng qua cổng' : 'Đang ngồi sau')
+      : key ? (fleet.get(key).passenger ? '2/2 · ' : '') + (pushing ? 'Đang dắt xe' : Math.round(Math.abs(speed)*3.6) + ' km/h') : '';
     if (info.textContent !== note) info.textContent = note;
   }
   function blocked(x,z,y) {
@@ -294,6 +359,7 @@ export function createRides({ scene, walker, post, identity, notice, sound, rese
     }
     return false;
   }
-  return { prepare, init, reset, sync, handleKey, update, blocked, drive, pose,
+  return { prepare, init, reset, sync, handleKey, update, blocked, drive, pose, posePassenger,
+    isPassenger: id => passengers.has(id), get passenger() { return passenger; },
     get key() { return key; }, get busy() { return Boolean(key || pending); }, get pending() { return pending; } };
 }

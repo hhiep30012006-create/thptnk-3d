@@ -646,9 +646,8 @@ async function handleApi(request, response, url) {
   if (url.pathname === '/api/move') {
     const client = getClient(body);
     if (!client?.joined) { sendJson(response, 404, { error: 'Bạn chưa vào phòng.' }); return; }
-    client.position = cleanPosition(body.position);
     client.lastSeen = Date.now();
-    broadcastPlayerMove(client);
+    if (rides.move(client, cleanPosition(body.position))) broadcastPlayerMove(client);
     sendJson(response, 200, { ok: true });
     return;
   }
