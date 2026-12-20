@@ -105,6 +105,16 @@ function buildVehicle(scooter) {
   return { geometry, saddle: new THREE.Vector3(...saddle) };
 }
 
+export function makeMotorbike(tint) {
+  const { geometry } = buildVehicle(true);
+  const { color, parkingPaint } = geometry.attributes;
+  const paint = new THREE.Color(tint);
+  for (let i = 0; i < color.count; i++) {
+    if (parkingPaint.getX(i)) color.setXYZ(i, paint.r, paint.g, paint.b);
+  }
+  return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .65 }));
+}
+
 function makeHelmet(matrix) {
   const parts = [];
   const dome = new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2);

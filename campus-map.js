@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { parkingZone } from './campus-parking.js';
 
 const zones = [
+  { id: 'side-gate', name: 'Cổng phụ · Mở cổng khi đến gần', short: 'Cổng phụ', icon: '🔑',
+    areas: [[59, -8, 69, 0]], anchor: [64.16, -3.88], labelAt: [91, -5], pad: [64.16, .35, -1.3, 0] },
   { id: 'road', name: 'Vỉa hè Quốc lộ 37', short: 'QL37', icon: '🚦',
     areas: [[-150, 3, 45, 9.5], [45, -9, 128, 8]], anchor: [-34, 6], pad: [7.5, .35, 5.2, Math.PI] },
   { id: 'gate', name: 'Cổng trường THPT Nguyễn Khuyến', short: 'Cổng', icon: '🚪',
@@ -14,8 +16,8 @@ const zones = [
     areas: [[-31, -43, -17, -30], [20, -61, 31, -51]], anchor: [25.2, -53.4], pad: [25.2, .34, -53.4, 0] },
   { id: 'stage', name: 'Sân khấu chính & Quảng trường 20/11', short: 'Sân khấu', icon: '🎭',
     areas: [[-3, -69, 18, -61], [-16, -46, 4, -28]], anchor: [10, -83], pad: [6.9, .34, -64, 0] },
-  { id: 'pond', name: 'Bờ hồ cá & khu ghế đá', short: 'Hồ cá', icon: '🐟',
-    areas: [[11, -26, 44, -7]], anchor: [52, -15], pad: [17.5, .34, -16, -Math.PI / 2] },
+  { id: 'pond', name: 'Hồ cá · Câu cá và nghỉ chân', short: 'Hồ cá', icon: '🐟',
+    areas: [[11, -26, 44, -7]], anchor: [28.4, -13.9], labelAt: [52, -15], pad: [20, .34, -15, -Math.PI / 2] },
   { id: 'volley', name: 'Sân bóng chuyền', short: 'Bóng chuyền', icon: '🏐',
     areas: [[-55.14,-142.69,-38.04,-109.51]], anchor: [-46.59,-126.1], pad: [-46.59,.41,-115,0] },
   { id: 'field', name: 'Sân bóng đá và đường chạy', short: 'Sân bóng', icon: '⚽',

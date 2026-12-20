@@ -4,6 +4,7 @@ import { addStudentParking, setParkingPose } from './campus-parking.js';
 import { createGateHorseDialogue } from './campus-horse-dialog.js';
 import { createFlowerQuest } from './campus-flowers.js';
 import { createSecretQuest } from './campus-secret.js';
+import { createFishing } from './assets/fishing.js';
 
 const vector = (x, y, z) => new THREE.Vector3(x, y, z);
 const bounds = object => new THREE.Box3().setFromObject(object);
@@ -41,6 +42,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
   const targets = [];
   const parkingVehicles = new Map();
   const missions = {
+    fishing: 'Câu được cá ở hồ trường',
     tribute: 'Thắp hương hoặc dâng hoa', chill: 'Ngồi ghế đá ngắm cảnh',
     classroom: 'Viết chữ lên bảng lớp', guestbook: 'Ký bảng vàng', photo: 'Chụp ảnh nhóm', flowers: 'Gói và tặng bó hoa tri ân'
   };
@@ -84,6 +86,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
   let photoUrl;
   let viewingNotes = 0;
   const voter = loadVoter();
+  const fishing = createFishing({ scene, camera, walker, sound, dialog, content, openDialog, resetInput, complete, getProfile });
   const secret = createSecretQuest({ scene, camera, walker, keys, getPlayer, floor, outdoorOpen, sound, addTarget, notice, resetInput, animatePlayerGait });
   const horseDialogue = createGateHorseDialogue({
     secretEnabled: () => getProfile()?.secret === true,
@@ -163,12 +166,12 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
       for (const { mesh, vehicles } of parking.models) {
         addTarget(mesh, label, Infinity, hit => {
           const vehicle = vehicles[hit?.instanceId];
-          if (vehicle) void sitOnVehicle(vehicle);
+          if (vehicle && !vehicle.away) void sitOnVehicle(vehicle);
         }, { proximity: false });
         for (const vehicle of vehicles) {
           parkingVehicles.set(vehicle.id, vehicle);
           addTarget(mesh, label, PARKING_REACH, () => { void sitOnVehicle(vehicle); }, {
-            key: 'KeyE', icon: '🛵', point: vehicle.approach, clickable: false
+            key: 'KeyE', icon: '🛵', point: vehicle.approach, clickable: false, available: () => !vehicle.away
           });
         }
       }
@@ -189,6 +192,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
         ripples.add(wave);
       }
       scene.add(ripples);
+      fishing.register(pool, addTarget);
     }
     for (const name of ['Incense_Urn', 'Statue02_Incense_Urn']) {
       const urn = campus.getObjectByName(name);
@@ -255,6 +259,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
       addTarget(board, '[E] Mở bảng vàng kỷ niệm', 4.2, openGuestbook, { key: 'KeyE', clickable: true, icon: '📝' });
       addTarget(sign, 'Mở bảng vàng kỷ niệm', 4.2, openGuestbook, { clickable: true, proximity: false });
     }
+    return parking;
   }
 
   function makeSign(text, width, height, paper = false) {
@@ -801,6 +806,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
   }
 
   function handleKey(event) {
+    if (fishing.active) return fishing.handleKey(event);
     if (captured || parkingPending || dialog.open || horseDialogue.modalOpen || flowers.giving || secret.climbing) return true;
     if (classrooms.blocked) {
       if (!event.repeat && (event.code === 'KeyE' || event.code === 'Space')) {
@@ -854,6 +860,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
     secret.update(dt, started, Boolean(indoors || seated || ceremony || dialog.open || horseDialogue.modalOpen || flowers.giving));
     const now = performance.now();
     if (currentEmote && now >= emoteUntil) { currentEmote.removeFromParent(); currentEmote = undefined; }
+    if (fishing.active) fishing.update(now);
     for (const door of doors) {
       door.pivot.rotation.y = THREE.MathUtils.lerp(door.pivot.rotation.y, door.open ? Math.PI / 2 : 0, 1 - Math.exp(-dt * 9));
     }
@@ -1179,9 +1186,8 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
     registerSecretGuard: secret.registerGuard, registerSecretVendor: secret.registerVendor,
     revealSecretClue: secret.revealClue, secretProfileChanged: secret.profileChanged,
     get guardBusy() { return secret.guardBusy; },
-    get trafficWarningActive() { return secret.trafficWarningActive; },
     get blocksMovement() { return Boolean(captured || seated || parkingPending || classrooms.blocked || ceremony || dialog.open || horseDialogue.modalOpen || flowers.giving || secret.climbing); },
-    get cameraOverride() { return Boolean(captured || seated || classrooms.blocked || ceremony || secret.climbing); },
+    get cameraOverride() { return Boolean(fishing.active || captured || seated || classrooms.blocked || ceremony || secret.climbing); },
     get chilling() { return Boolean(seated); },
     get activeIncenseLights() { return activeIncenseLights; },
     get insideClassroom() { return indoors; },

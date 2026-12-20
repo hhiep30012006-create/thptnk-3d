@@ -9,6 +9,7 @@ import { createCampusSound } from './campus-audio.js';
 import { createFlowerBouquet } from './campus-flowers.js';
 import { addTeachersDayBanner, teachersDayBackdropName } from './campus-banner.js';
 import { createCampusTraffic } from './campus-traffic.js';
+import { createRides } from './assets/rides.js';
 import { createCampusMap } from './campus-map.js';
 import { createFestival } from './assets/festival.js';
 import { CameraController, CameraMode, CAMERA_VIEWS, createCameraProbe } from './campus-camera.js';
@@ -499,7 +500,7 @@ const lighting = new LightingController((from, to, weight) => {
 });
 
 const previewView = new URLSearchParams(location.search).get('xem');
-const daylightPreview = ['san', 'giaovien', 'hangrao', 'daylop', 'raotay', 'nhaxe', 'hanhlang', 'hiep06', 'duongchay', 'bongchuyen', 'nhiemvu','quocphong','keoco'].includes(previewView);
+const daylightPreview = ['san', 'giaovien', 'hangrao', 'daylop', 'raotay', 'nhaxe', 'hanhlang', 'hiep06', 'duongchay', 'bongchuyen', 'nhiemvu','quocphong','keoco','cauca','ql37','congphu','xemay','xedap'].includes(previewView);
 function syncLightingClock() {
   const now = new Date();
   const monotonic = performance.now();
@@ -625,7 +626,17 @@ const boundary = [
 
 const walker = { x: 7.5, y: 0.35, z: -14, velocityY: 0, onGround: true, yaw: 0, speed: 5.2, running: false };
 // Optional street-side starting point for viewing the entrance before walking in.
-if (previewView === 'quocphong') {
+if (previewView === 'xedap') {
+  Object.assign(walker, { x: 6.3, z: 5.55, yaw: 0 });
+} else if (previewView === 'congphu') {
+  Object.assign(walker, { x: 64.16, z: -1.3, yaw: 0 });
+} else if (previewView === 'xemay') {
+  Object.assign(walker, { x: 2.2, z: -11.85, yaw: 0 });
+} else if (previewView === 'cauca') {
+  Object.assign(walker, { x: 20, z: -15, yaw: -Math.PI / 2 });
+} else if (previewView === 'ql37') {
+  Object.assign(walker, { x: 7.5, z: 5.2, yaw: Math.PI });
+} else if (previewView === 'quocphong') {
   Object.assign(walker,{x:-20,z:-54.3,yaw:Math.PI/2});
 } else if (previewView === 'keoco') {
   Object.assign(walker,{x:4.7,z:-40.65,yaw:0});
@@ -732,7 +743,10 @@ const campusMap = createCampusMap({
   yaw: () => cameraController.yaw,
   indoors: () => activities.insideClassroom,
   players: () => remotePlayers,
-  canOpen: () => !activities.blocksMovement,
+  canOpen: () => {
+    if (rides.busy) { showToast('Xuống xe trước khi dịch chuyển nhé.'); return false; }
+    return !activities.blocksMovement;
+  },
   stopInput() {
     activities.horseDialogue.dismiss();
     resetPlayerInput();
@@ -758,7 +772,7 @@ const cameraController = new CameraController({
   camera, canvas: renderer.domElement, walker, getAvatar: () => avatar,
   getRoomOrigin: () => activities.cameraRoomOrigin,
   canLook: () => started && !campusMap.blocking && !presence.open && hudChat.hidden && !activities.blocksMovement,
-  onTap: (x, y) => activities.click(x, y),
+  onTap: (x, y) => { if (!rides.busy) activities.click(x, y); },
   roofHeight(x, z) {
     let height = -Infinity;
     for (const { min, max } of campusRoofs) {
@@ -795,6 +809,7 @@ const festival = createFestival({
   collides:collidesAt, floor:findWalkSurface,
   canStart() {
     if (!started || campusMap.blocking || presence.open || document.querySelector('dialog[open]')) return false;
+    if (rides.busy) { showToast('Xuống xe trước khi tham gia Hội thao nhé.'); return false; }
     if (activities.blocksMovement || activities.insideClassroom || !walker.onGround) {
       showToast('Ra sân và đứng trên mặt đất để vào Hội thao nhé.');
       return false;
@@ -804,21 +819,22 @@ const festival = createFestival({
     return true;
   }
 });
+let roadImpact = null;
+const rides = createRides({
+  scene, walker, post: roomPost, identity: () => roomJoined ? roomId : '',
+  notice: showToast, sound, resetInput: resetPlayerInput, mobile, settle: settlePlayerGait,
+  floor: findWalkSurface, collides: collidesAt,
+  canUse: () => started && !roadImpact && !activities.blocksMovement && !activities.insideClassroom
+    && !campusMap.blocking && !presence.open && !festival.active && hudChat.hidden
+});
 const traffic = createCampusTraffic({
-  scene, walker, sound,
-  qualifies: () => activities.trafficWarningActive && !campusMap.blocking && !activities.blocksMovement && !activities.insideClassroom,
+  scene, walker, sound, radius: PLAYER_RADIUS,
+  qualifies: () => !campusMap.blocking && !presence.open && !festival.active
+    && !activities.blocksMovement && !activities.insideClassroom,
   nudge: (x, z) => {
-    const beforeX = walker.x, beforeZ = walker.z;
-    moveWithCollision(x * 1.17, z * 1.17);
-    const floorY = findWalkSurface(walker.x, walker.z, walker.y);
-    if (floorY === null) {
-      walker.x = beforeX;
-      walker.z = beforeZ;
-    } else walker.y = floorY;
-    walker.velocityY = 0;
-    walker.onGround = true;
-    avatar?.position.set(walker.x, walker.y, walker.z);
-    keys.clear();
+    resetPlayerInput();
+    roadImpact = { x, z, elapsed: 0 };
+    showToast('Bạn bị xe tông trên QL37! Hãy đợi đường trống rồi qua nhé.');
   }
 });
 exteriorLightBudget = () => activities.insideClassroom ? 0 : Math.max(0, campusLampLights.length - activities.activeIncenseLights);
@@ -986,6 +1002,7 @@ function setPlayerCollisionBox(box, x, feetY, z) {
 }
 
 function collidesAt(x, z, feetY = walker.y) {
+  if (rides.blocked(x, z, feetY)) return true;
   const cellX = Math.floor(x / COLLISION_CELL_SIZE);
   const cellZ = Math.floor(z / COLLISION_CELL_SIZE);
   const key = collisionCellKey(cellX, cellZ);
@@ -1079,6 +1096,7 @@ function moveWithCollision(dx, dz) {
 }
 
 function jumpPlayer() {
+  if (rides.busy) return;
   if (!started || !avatar || !walker.onGround || campusMap.blocking || activities.blocksMovement || (playerGreetingStart!==null&&clock.elapsedTime-playerGreetingStart<1.8)) return;
   walker.velocityY = 6.1;
   walker.onGround = false;
@@ -2978,7 +2996,7 @@ function updateCampusNpcs(time, dt, distanceCheck) {
   if (roadWarning && Math.abs(roadWarning.z) < 1) {
     bubble.setAttribute('data-traffic', '');
     bubble.hidden = false;
-    const warning = 'Đi đứng cẩn thận cháu ơi, đường quốc lộ đông xe lắm!';
+    const warning = traffic.message;
     if (bubble.textContent !== warning) bubble.textContent = warning;
     bubble.style.left = THREE.MathUtils.clamp((roadWarning.x * .5 + .5) * innerWidth,
       Math.min(145, innerWidth * .5), Math.max(innerWidth - 145, innerWidth * .5)) + 'px';
@@ -3166,6 +3184,7 @@ function setRemoteProp(root, kind) {
 }
 
 function setRemotePosition(remote, position) {
+  remote.ride = position.ride || null;
   const seat = activities.parkingAnchor(position.parkingSeat);
   remote.parkingSeat = seat;
   if (seat) {
@@ -3233,7 +3252,9 @@ function removeRemotePlayer(id) {
 }
 
 function handleRoomEvent(type,data) {
-  if(type==='player-presence'){
+  if(type==='rides'){
+    rides.sync(data);
+  }else if(type==='player-presence'){
     presence.setStatus(data.id, data.status);
   }else if(type==='classroom-board-state'){
     activities.classrooms.syncBoard(data);
@@ -3293,6 +3314,7 @@ async function pollRoomEvents(generation) {
 }
 
 async function connectRoom() {
+  rides.reset();
   activities.resetParkingConnection();
   roomConnectionGeneration++;
   const generation=roomConnectionGeneration;
@@ -3329,6 +3351,7 @@ async function connectRoom() {
     });
     if(generation!==roomConnectionGeneration){roomPost('/api/leave',{id:joiningId}).catch(()=>{});return;}
     roomJoined=true;
+    rides.sync(data.rides);
     sentPresenceStatus=status;
     presence.ready(roomId, profile, status);
     roomSendClock=0;
@@ -3397,6 +3420,7 @@ function updateRemotePlayers(dt,time) {
   const alpha=1-Math.exp(-dt*16);
   const bubbleNow=performance.now();
   for(const remote of remotePlayers.values()){
+    if (remote.ridePosition) remote.root.position.copy(remote.ridePosition);
     remote.root.position.x=THREE.MathUtils.lerp(remote.root.position.x, remote.target.x, alpha);
     remote.root.position.z=THREE.MathUtils.lerp(remote.root.position.z, remote.target.z, alpha);
     remote.renderY+=(remote.target.y-remote.renderY)*alpha;
@@ -3428,6 +3452,11 @@ function updateRemotePlayers(dt,time) {
       const offset = animatePlayerGait(remote.root,dt,speed,remote.gaitSpeed > 6.4,!remote.jumpStartedAt);
       remote.root.position.y += offset;
     }
+    if (remote.ride) {
+      remote.ridePosition ??= new THREE.Vector3();
+      remote.ridePosition.copy(remote.root.position);
+      rides.pose(remote.ride, remote.root, Math.min(remaining * 14, remote.gaitSpeed || 0), dt);
+    } else remote.ridePosition = null;
     const anchor=projectedLabel.copy(remote.root.position).setY(remote.root.position.y + 2.12).project(camera);
     const onScreen=anchor.z>-1&&anchor.z<1&&anchor.x>-1.15&&anchor.x<1.15&&anchor.y>-1.1&&anchor.y<1.1;
     const tagOpacity = 1 - cameraController.overviewWeight * THREE.MathUtils.smoothstep(remote.root.position.distanceToSquared(camera.position), 45 ** 2, 72 ** 2);
@@ -3444,6 +3473,7 @@ function updateRemotePlayers(dt,time) {
 }
 
 function disconnectRoom(beacon = false) {
+  rides.reset();
   const leavingId=roomId;
   activities.resetParkingConnection();
   roomConnectionGeneration++;
@@ -3671,6 +3701,7 @@ campusLoader.load(
     if (!campus.userData.galleryLinksBaked) startFeature('gallery links', () => connectClassroomGalleries(campus));
     if (!campus.userData.schoolClassSignsBaked) startFeature('classroom signs', () => updateSchoolClassSigns(campus));
     startFeature('classroom anchors', () => activities.classrooms.prepare(campus));
+    startFeature('bikes and gate', () => rides.prepare(campus));
     startFeature('colliders', () => buildCampusColliders(campus));
     startFeature('room directory', () => campusMap.prepareRooms(campus));
     startFeature('night lighting', () => createCampusLampLights(campus));
@@ -3680,7 +3711,8 @@ campusLoader.load(
     if (morningBeams) scene.add(morningBeams);
     if (morningStructureShadows) scene.add(morningStructureShadows);
     startFeature('day lighting', applyDayLighting);
-    startFeature('activities and quests', () => activities.init(campus));
+    const parking = startFeature('activities and quests', () => activities.init(campus));
+    startFeature('motorbikes', () => rides.init(parking));
     startFeature('20/11 banner', () => addTeachersDayBanner(campus, scene, mobile));
     startFeature('traffic', () => traffic.init(campus));
     startFeature('Bùi Quốc Hiệp 06', () => createGateHorse(campus));
@@ -3764,7 +3796,7 @@ $('#profileForm').addEventListener('submit', event => {
     error.hidden = false;
     return;
   }
-  if(!roomSpawnOffsetApplied && !['nhiemvu','bongchuyen','quocphong','keoco'].includes(previewView)){
+  if(!roomSpawnOffsetApplied && !['nhiemvu','bongchuyen','quocphong','keoco','cauca','ql37','congphu','xemay','xedap'].includes(previewView)){
     const angle=Math.random()*Math.PI*2;
     const radius=0.35+Math.random()*0.9;
     const x = walker.x + Math.cos(angle) * radius;
@@ -3823,6 +3855,7 @@ for (const id of ['shirt','tucked','pants','bag','footwear','gender']) {
 
 $('#mapBtn').addEventListener('click', () => campusMap.toggle());
 $('#editBtn').addEventListener('click', () => {
+  roadImpact = null;
   if (festival.active) festival.leave();
   resetPlayerInput();
   started = false;
@@ -3865,7 +3898,9 @@ window.addEventListener('keydown', event => {
     campusMap.toggle();
     return;
   }
-  if (campusMap.blocking || (started && activities.handleKey(event))) return;
+  if (campusMap.blocking) return;
+  if (started && rides.handleKey(event)) { event.preventDefault(); return; }
+  if (started && !rides.busy && activities.handleKey(event)) return;
   if (event.code === 'KeyV' && started && !event.repeat) {
     if (!hudChat.hidden || event.ctrlKey || event.altKey || event.metaKey) return;
     event.preventDefault();
@@ -4005,7 +4040,9 @@ function animatePlayerGait(root, dt, speed, running, grounded) {
 
 function movePlayer(dt, time) {
   if (!started || !avatar) return;
+  if (rides.pending) return;
   if (festival.active || presence.open || campusMap.blocking || activities.blocksMovement) {
+    roadImpact = null;
     if (!activities.guardBusy && avatar.userData.gait.amount > .001) {
       settlePlayerGait(avatar);
       avatar.userData.bodyPivot.rotation.x = 0;
@@ -4022,10 +4059,21 @@ function movePlayer(dt, time) {
   forwardInput += moveStick.y;
   sideInput += moveStick.x;
   const greeting = playerGreetingStart!==null && time-playerGreetingStart<1.8;
-  const moving = !greeting && Math.hypot(forwardInput,sideInput) > 0;
+  const moving = !roadImpact && !greeting && Math.hypot(forwardInput,sideInput) > 0;
   const running = keys.has('ShiftLeft') || keys.has('ShiftRight');
   let groundDistance = 0;
-  if (moving) {
+  if (roadImpact) {
+    // Spread the recoil over a short interval, respecting walls and kerbs.
+    const before = roadImpact.elapsed;
+    roadImpact.elapsed = Math.min(1, before + dt / .55);
+    const step = (1 - before) ** 2 - (1 - roadImpact.elapsed) ** 2;
+    moveWithCollision(roadImpact.x * step, roadImpact.z * step);
+    if (roadImpact.elapsed >= 1) roadImpact = null;
+  } else if (rides.key) {
+    const fromX = walker.x, fromZ = walker.z;
+    rides.drive(dt, forwardInput, sideInput, moveWithCollision);
+    groundDistance = Math.hypot(walker.x - fromX, walker.z - fromZ);
+  } else if (moving) {
     const mag = Math.max(1, Math.hypot(forwardInput,sideInput));
     forwardInput /= mag;
     sideInput /= mag;
@@ -4065,9 +4113,13 @@ function movePlayer(dt, time) {
   const step = Math.floor(avatar.userData.gait.phase * 2);
   const offset = animatePlayerGait(avatar,dt,groundDistance / Math.max(dt,.001),running,walker.onGround);
   const gait = avatar.userData.gait;
-  if (walker.onGround && groundDistance > .006 && gait.amount > .4 && Math.floor(gait.phase * 2) !== step) sound.effect('step');
+  if (!rides.key && walker.onGround && groundDistance > .006 && gait.amount > .4 && Math.floor(gait.phase * 2) !== step) sound.effect('step');
   avatar.position.set(walker.x,walker.y + offset,walker.z);
   avatar.rotation.y = walker.yaw + Math.PI;
+  if (rides.key) {
+    avatar.position.y = walker.y;
+    rides.pose(rides.key, avatar, groundDistance / Math.max(dt,.001), dt);
+  }
 
 }
 
@@ -4224,7 +4276,8 @@ renderer.setAnimationLoop(() => {
     if (activities.cameraOverride) cameraController.suspend();
     else cameraController.update(dt);
   }
-  activities.update(dt, clock.elapsedTime, started);
+  activities.update(dt, clock.elapsedTime, started && !rides.busy);
+  rides.update(dt, started);
   camera.updateMatrixWorld();
   viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   cameraFrustum.setFromProjectionMatrix(viewProjection);

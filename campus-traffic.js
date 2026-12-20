@@ -192,7 +192,28 @@ function roadSections(campus) {
   return sections;
 }
 
-export function createCampusTraffic({ scene, walker, sound, qualifies, nudge }) {
+// Sweep the player's relative position across the vehicle's footprint between frames.
+function crossesBox(x, z, dx, dz, length, width) {
+  let start = 0, end = 1;
+  if (Math.abs(dx) < 1e-6) {
+    if (Math.abs(x) > length) return false;
+  } else {
+    const a = (-length - x) / dx, b = (length - x) / dx;
+    start = Math.max(start, Math.min(a, b));
+    end = Math.min(end, Math.max(a, b));
+  }
+  if (Math.abs(dz) < 1e-6) return Math.abs(z) <= width && start <= end;
+  const a = (-width - z) / dz, b = (width - z) / dz;
+  return Math.max(start, Math.min(a, b)) <= Math.min(end, Math.max(a, b));
+}
+
+const warnings = [
+  'Này! Qua đường phải nhìn hai bên chứ! Suýt nữa thì tông rồi!',
+  'Trời ơi, đi kiểu gì thế! Có thấy xe đang tới không?',
+  'Nhìn đường đi em ơi! May mà còn kịp tránh đấy!'
+];
+
+export function createCampusTraffic({ scene, walker, sound, qualifies, nudge, radius }) {
   const vehicles = [];
   const batches = [];
   const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -200,6 +221,9 @@ export function createCampusTraffic({ scene, walker, sound, qualifies, nudge }) 
   let length = 0;
   let nextSoundAt = 0;
   let lastBumpAt = -Infinity;
+  let lastSpeechAt = -Infinity;
+  let message = '';
+  let previousX, previousZ;
   let spoken;
   const anchor = new THREE.Vector3();
 
@@ -250,10 +274,15 @@ export function createCampusTraffic({ scene, walker, sound, qualifies, nudge }) 
     const now = performance.now();
     trafficGlow.value = night * 1.35;
     let nearest;
+    let impact, nearMiss;
+    const enabled = active && qualifies() && now - lastBumpAt >= 3000;
+    const continuous = enabled && Math.hypot(walker.x - previousX, walker.z - previousZ) < 1.5;
     let closest = 24 ** 2;
     for (const vehicle of vehicles) {
       const { root, direction, side } = vehicle;
       if (vehicle.hiddenUntil > now) continue;
+      const oldX = root.position.x, oldZ = root.position.z;
+      const track = continuous && root.visible;
       root.visible = true;
       let targetSpeed = now < vehicle.stoppedUntil ? 0 : vehicle.speed;
       let allowedStep = Infinity;
@@ -270,6 +299,7 @@ export function createCampusTraffic({ scene, walker, sound, qualifies, nudge }) 
       if (vehicle.station < 0 || vehicle.station > length) {
         vehicle.station = direction > 0 ? 0 : length;
         vehicle.hiddenUntil = now + 300;
+        vehicle.closePass = false;
         root.visible = false;
         vehicle.mesh.setMatrixAt(vehicle.index, hiddenMatrix);
         continue;
@@ -277,22 +307,56 @@ export function createCampusTraffic({ scene, walker, sound, qualifies, nudge }) 
       place(vehicle);
       root.updateMatrix();
       vehicle.mesh.setMatrixAt(vehicle.index, root.matrix);
+      if (!track) vehicle.closePass = false;
       if (!active) continue;
       const dx = walker.x - root.position.x;
       const dz = walker.z - root.position.z;
       const squared = dx * dx + dz * dz;
       if (squared < closest) { closest = squared; nearest = vehicle; }
-      if (now - lastBumpAt < 3000 || Math.abs(walker.y - root.position.y) > 1.25 || !qualifies()) continue;
-      const along = Math.abs(dx * vehicle.tx + dz * vehicle.tz);
+      if (!enabled || squared > 49 || vehicle.speedNow < 1 || Math.abs(walker.y - root.position.y) > 1.25) {
+        vehicle.closePass = false;
+        continue;
+      }
+      const along = (dx * vehicle.tx + dz * vehicle.tz) * direction;
       const across = dx * vehicle.nx + dz * vehicle.nz;
-      if (along > vehicle.halfLength + .23 || Math.abs(across) > vehicle.halfWidth + .21) continue;
+      const px = track ? previousX - oldX : dx;
+      const pz = track ? previousZ - oldZ : dz;
+      const from = (px * vehicle.tx + pz * vehicle.tz) * direction;
+      const lateral = px * vehicle.nx + pz * vehicle.nz;
+      const halfLength = vehicle.halfLength + radius;
+      const halfWidth = vehicle.halfWidth + radius;
+      const inRoad = Math.abs(side + across) < 4 || Math.abs(side + lateral) < 4;
+      if (inRoad && crossesBox(from, lateral, along - from, across - lateral, halfLength, halfWidth)) {
+        impact = vehicle;
+        continue;
+      }
+      // Wait for separation so a close approach followed by a hit only counts once.
+      if (inRoad && from >= 0 && crossesBox(from, lateral, along - from, across - lateral,
+        halfLength + .8, halfWidth + .75)) vehicle.closePass = true;
+      if (vehicle.closePass && (along < -halfLength || Math.abs(across) > halfWidth + .85 || along > halfLength + 1)) {
+        nearMiss = vehicle;
+        vehicle.closePass = false;
+      }
+    }
+    previousX = enabled ? walker.x : undefined;
+    previousZ = enabled ? walker.z : undefined;
+    if (impact) {
       lastBumpAt = now;
-      vehicle.stoppedUntil = now + 2200;
-      vehicle.speedNow = 0;
-      spoken = vehicle;
+      impact.stoppedUntil = now + 2200;
+      impact.speedNow = 0;
+      spoken = impact;
+      lastSpeechAt = now;
+      message = 'Em có sao không? Qua đường nhớ quan sát cả hai phía nhé!';
       sound.effect('traffic-brake');
-      const directionToCurb = Math.sign(side + across) || direction;
-      nudge(vehicle.nx * directionToCurb, vehicle.nz * directionToCurb);
+      const offset = impact.side + (walker.x - impact.root.position.x) * impact.nx
+        + (walker.z - impact.root.position.z) * impact.nz;
+      const toCurb = (Math.sign(offset) || impact.direction) * 4.65 - offset;
+      nudge(impact.nx * toCurb, impact.nz * toCurb);
+    } else if (nearMiss && now - lastSpeechAt > 4500) {
+      spoken = nearMiss;
+      lastSpeechAt = now;
+      message = warnings[Math.floor(Math.random() * warnings.length)];
+      sound.effect('traffic-horn');
     }
     for (const batch of batches) batch.instanceMatrix.needsUpdate = true;
     if (now >= nextSoundAt) {
@@ -302,11 +366,15 @@ export function createCampusTraffic({ scene, walker, sound, qualifies, nudge }) 
   }
 
   function speech(camera) {
-    if (!spoken || performance.now() - lastBumpAt > 4200) return null;
+    if (!spoken || performance.now() - lastSpeechAt > 3400 || !qualifies()) return null;
     anchor.copy(spoken.root.position);
     anchor.y += 1.95;
-    return anchor.project(camera);
+    anchor.project(camera);
+    if (Math.abs(anchor.z) >= 1 || Math.abs(anchor.x) > 1 || Math.abs(anchor.y) > 1) {
+      anchor.set(0, .32, 0);
+    }
+    return anchor;
   }
 
-  return { init, update, speech };
+  return { init, update, speech, get message() { return message; } };
 }

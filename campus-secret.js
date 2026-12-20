@@ -412,7 +412,6 @@ export function createSecretQuest({ scene, camera, walker, keys, getPlayer, floo
   }
 
   return { init, update, profileChanged, revealClue, appendProgress, registerGuard, registerVendor, registerParkingHelmet,
-    get trafficWarningActive() { return enabled && climbed; },
     get guardBusy() { return Boolean(motion?.phase); },
     get climbing() { return Boolean(motion); } };
 }

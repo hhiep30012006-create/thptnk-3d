@@ -23,6 +23,11 @@ const BOARD_PREVIEW_INTERVAL_MS = 100;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const textField = (value, limit) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, limit) : '';
 const clientsByRoom = new Map();
+let rides;
+const ridesReady = import('./ride-room.mjs').then(({ createRideRooms }) => {
+  rides = createRideRooms({ broadcast, roomClients: room => clientsByRoom.get(room) ?? new Set(),
+    sendJson, cleanPosition, broadcastPlayerMove });
+});
 const recentMessagesByRoom = new Map();
 const pendingChatByRoom = new Map();
 const MAX_MESSAGE_LENGTH = 240;
@@ -129,6 +134,7 @@ function playerSnapshot(client) {
 }
 
 function playerPosition(client) {
+  if (client.ride) return { ...client.position, ride: client.ride };
   if (!client.parkingSeat) return client.position;
   const { vehicle, slot } = client.parkingSeat;
   return { ...client.position, parkingSeat: { vehicle, slot } };
@@ -153,7 +159,7 @@ function handleParkingSeat(client, body, response) {
     }
     return sendJson(response, 200, { ok: true });
   }
-  if (client.cancelledParkingToken === token || client.classroomSeat || (seat && seat.vehicle !== vehicle)) {
+  if (client.ride || rides.away(client.room, vehicle) || client.cancelledParkingToken === token || client.classroomSeat || (seat && seat.vehicle !== vehicle)) {
     return sendJson(response, 409, { error: 'Không thể chọn chỗ này. Hãy đứng dậy rồi thử lại.' });
   }
   if (seat) {
@@ -231,9 +237,13 @@ function removeClient(client) {
   if (!client || !clients.has(client.id)) return;
   leaveTug(client);
   clients.delete(client.id);
+  rides.release(client);
   const roomSet = clientsByRoom.get(client.room);
   roomSet?.delete(client);
-  if (roomSet?.size === 0) clientsByRoom.delete(client.room);
+  if (roomSet?.size === 0) {
+    clientsByRoom.delete(client.room);
+    rides.empty(client.room);
+  }
   if (client.pollTimer) clearTimeout(client.pollTimer);
   if (client.pollFlushTimer) clearTimeout(client.pollFlushTimer);
   if (client.pollResponse) {
@@ -431,6 +441,7 @@ function getClient(body) {
 }
 
 async function handleApi(request, response, url) {
+  await ridesReady;
   if (request.method === 'OPTIONS') {
     setCors(response);
     response.writeHead(204);
@@ -466,6 +477,7 @@ async function handleApi(request, response, url) {
     sendJson(response, 200, {
       id,
       players,
+      rides: rides.snapshot(room),
       messages: (recentMessagesByRoom.get(room) || []).slice(-30),
       serverTime: Date.now(),
       ...boardSnapshot(room),
@@ -500,6 +512,7 @@ async function handleApi(request, response, url) {
     sendEvent(client, 'hello', {
       id,
       players,
+      rides: rides.snapshot(room),
       messages: (recentMessagesByRoom.get(room) || []).slice(-30),
       serverTime: Date.now(),
       ...boardSnapshot(room),
@@ -530,6 +543,12 @@ async function handleApi(request, response, url) {
     return handleTug(client,body,response);
   }
 
+  if (url.pathname === '/api/ride') {
+    const client = getClient(body);
+    if (!client?.joined) return sendJson(response, 403, { error: 'Hãy vào trường trước.' });
+    return rides.handle(client, body, response);
+  }
+
   if (url.pathname === '/api/parking/seat') {
     const client = getClient(body);
     if (!client?.joined) return sendJson(response, 403, { error: 'Hãy vào trường trước.' });
@@ -546,7 +565,7 @@ async function handleApi(request, response, url) {
       if (client.classroomSeat === body.seat) client.classroomSeat = undefined;
       sendJson(response, 200, { ok: true }); return;
     }
-    if (client.parkingSeat) return sendJson(response, 409, { error: 'Hãy xuống xe trước khi ngồi vào bàn.' });
+    if (client.parkingSeat || client.ride) return sendJson(response, 409, { error: 'Hãy xuống xe trước khi ngồi vào bàn.' });
     for (const other of roomClients(client.room)) {
       if (other !== client && other.classroomSeat === body.seat) {
         sendJson(response, 409, { error: 'Ghế này đang có người ngồi.' }); return;
@@ -638,7 +657,7 @@ async function handleApi(request, response, url) {
     const client = getClient(body);
     if (!client?.joined) { sendJson(response, 404, { error: 'Bạn chưa vào phòng.' }); return; }
     if (body.action !== 'jump') { sendJson(response, 400, { error: 'Hành động không hợp lệ.' }); return; }
-    if (client.parkingSeat) return sendJson(response, 409, { error: 'Hãy xuống xe trước khi nhảy.' });
+    if (client.parkingSeat || client.ride) return sendJson(response, 409, { error: 'Hãy xuống xe trước khi nhảy.' });
     const now = Date.now();
     if (now - client.lastAction < 250) { sendJson(response, 429, { error: 'Đợi một chút rồi thử lại nhé.' }); return; }
     client.position = cleanPosition(body.position);

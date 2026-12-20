@@ -11,6 +11,9 @@ const ambientZones = [
 const cues = {
   'parking-horn': { tones: [[735, 0, .12], [820, .16, .13]], volume: .13 },
   'traffic-brake': { noise: .25, filter: 1850, volume: .135, tones: [[436, .03, .17], [436, .27, .19]] },
+  'traffic-horn': { volume: .13, tones: [[385, 0, .18], [485, 0, .18], [385, .23, .18], [485, .23, .18]] },
+  'float-splash': { noise: .23, filter: 1170, volume: .11, tones: [[320, 0, .08], [220, .04, .12]] },
+  'fish-bite': { volume: .15, tones: [[1175, 0, .1], [1568, .09, .18]] },
   'flower-pickup': { tones: [[880, 0, .14], [1320, .055, .18]], volume: .16 },
   'flower-gift': { tones: [[660, 0, .18], [880, .09, .2], [1320, .19, .28]], volume: .14 },
   step: { noise: .055, filter: 460, volume: .15 },
