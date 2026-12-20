@@ -5,16 +5,19 @@ const zones = [
   { id: 'road', name: 'Vỉa hè Quốc lộ 37', short: 'QL37', icon: '🚦',
     areas: [[-150, 3, 45, 9.5], [45, -9, 128, 8]], anchor: [-34, 6], pad: [7.5, .35, 5.2, Math.PI] },
   { id: 'gate', name: 'Cổng trường THPT Nguyễn Khuyến', short: 'Cổng', icon: '🚪',
-    areas: [[-4, -11, 18, 3]], anchor: [-4, -6], pad: [7.5, .35, -5.7, 0] },
+    areas: [[-4, -11, 18, 3]], anchor: [-12, -6], pad: [7.5, .35, -5.7, 0] },
   { id: 'monument', name: 'Tượng đài cụ Nguyễn Khuyến', short: 'Tượng đài', icon: '🕯',
     areas: [[-31, -43, -17, -30], [20, -61, 31, -51]], anchor: [25.2, -53.4], pad: [25.2, .34, -53.4, 0] },
   { id: 'stage', name: 'Sân khấu chính & Quảng trường 20/11', short: 'Sân khấu', icon: '🎭',
-    areas: [[-3, -78, 18, -61], [-16, -46, 4, -28]], anchor: [22, -71], pad: [6.9, .34, -64, 0] },
+    areas: [[-3, -69, 18, -61], [-16, -46, 4, -28]], anchor: [10, -83], pad: [6.9, .34, -64, 0] },
   { id: 'pond', name: 'Bờ hồ cá & khu ghế đá', short: 'Hồ cá', icon: '🐟',
     areas: [[11, -26, 44, -7]], anchor: [52, -15], pad: [17.5, .34, -16, -Math.PI / 2] },
-  { id: 'classrooms', name: 'Hành lang & phòng học Dãy nhà A/B', short: 'Dãy lớp học', icon: '📚',
-    areas: [[-33, -84, -3, -69], [-43, -58, -30, -25], [40, -58, 54, -27], [43.45, -103.6, 64.82, -85], [46.68, -85, 49.14, -83], [46.68, -83, 64.9, -61.4]],
-    anchor: [-36, -79], pad: [-11, 1.1, -71.0, 0] },
+  { id: 'field', name: 'Sân bóng đá', short: 'Sân bóng', icon: '⚽',
+    areas: [[-27, -158, 40, -115]], anchor: [6, -135], pad: [-15, .43, -135, -Math.PI / 2] },
+  { id: 'classrooms', name: 'Hành lang và phòng học', short: 'Dãy lớp học', icon: '📚',
+    areas: [[-34, -84, -3, -69], [-46, -60, -34, -25], [47, -61, 59, -27],
+      [-53, -84, -34, -60], [0, -84, 42, -69], [43.45, -103.6, 64.82, -85], [46.68, -85, 49.14, -83], [46.68, -83, 64.9, -61.4]],
+    anchor: [-49, -60], pad: [-11, 1.1, -71.0, 0] },
   parkingZone
 ];
 const classroomZone = zones.find(zone => zone.id === 'classrooms');
@@ -42,7 +45,7 @@ const landmarks = [
   ['Bùi Quốc Hiệp 06', '♞', 12.74, -2.91]
 ];
 
-export function createCampusMap({ active, player, yaw, indoors, players, canOpen, stopInput, floor, outdoorOpen, teleport, notice }) {
+export function createCampusMap({ active, userClass, player, yaw, indoors, players, canOpen, stopInput, floor, outdoorOpen, teleport, notice }) {
   const banner = document.querySelector('#locationBanner');
   const ticker = document.querySelector('#locationNames');
   const locationStatus = document.querySelector('#locationStatus');
@@ -53,6 +56,11 @@ export function createCampusMap({ active, player, yaw, indoors, players, canOpen
   const fade = document.querySelector('#mapTeleportFade');
   const message = document.querySelector('#mapMessage');
   const close = document.querySelector('#campusMapClose');
+  const rooms = new Map();
+  const roomSelect = document.querySelector('#mapRoomSelect');
+  const roomPin = document.querySelector('#mapRoomPin');
+  const roomGo = document.querySelector('#mapRoomGo');
+  const roomDetails = document.querySelector('#mapRoomDetails');
   const outlines = new Map();
   const buttons = new Map();
   const friends = new Map();
@@ -72,6 +80,73 @@ export function createCampusMap({ active, player, yaw, indoors, players, canOpen
     node.style.top = percent(top(z));
   }
 
+  // Read the actual plaques before static batching. Their local +Z faces the gallery.
+  function prepareRooms(campus) {
+    const directory = [];
+    campus.traverseVisible(sign => {
+      const label = sign.userData.schoolClassLabel;
+      if (!label || !sign.isMesh || label === 'PHÒNG HỌC') return;
+      const center = new THREE.Box3().setFromObject(sign, true).getCenter(new THREE.Vector3());
+      const normal = new THREE.Vector3(0, 0, 1).transformDirection(sign.matrixWorld);
+      const name = sign.userData.name || sign.name;
+      const level = name.match(/P(\d)\d{2}$/)?.[1];
+      const wing = name.includes('West') ? 'Dãy Tây' : name.includes('East') ? 'Dãy Đông'
+        : name.includes('North') ? 'Dãy Bắc' : name.includes('C1') ? 'Dãy C1' : 'Dãy C2';
+      const title = ({ 'TỰ NHIÊN': 'Tự nhiên', 'XÃ HỘI': 'Xã hội' })[label] ?? label;
+      const subject = !/^1[012]/.test(label);
+      const detail = level ? wing + ' · Tầng ' + level : wing;
+      const point = center.addScaledVector(normal, 1.5);
+      // The plaques are 2.56 m above the floor. Probe the real surface on arrival.
+      point.y -= 2.56;
+      const angle = Math.atan2(normal.x, normal.z);
+      directory.push({ label, title, detail, group: subject ? 'Phòng bộ môn' : 'Khối ' + label.slice(0, 2),
+        name: (subject ? 'Phòng ' : 'Lớp ') + title + ' · ' + detail,
+        point, angle, normal });
+    });
+    const groups = new Map();
+    for (const room of directory.sort((a, b) => a.label.localeCompare(b.label, 'vi', { numeric: true }))) {
+      if (!groups.has(room.group)) {
+        const group = document.createElement('optgroup');
+        group.label = room.group;
+        groups.set(room.group, group);
+        roomSelect.append(group);
+      }
+      rooms.set(room.label, room);
+      groups.get(room.group).append(new Option(room.title, room.label));
+    }
+    document.querySelector('#mapRooms').hidden = !rooms.size;
+  }
+
+  function selectRoom() {
+    const room = rooms.get(roomSelect.value);
+    if (!room) return;
+    message.textContent = '';
+    const own = room.label === userClass();
+    roomDetails.textContent = room.detail;
+    roomPin.title = room.name;
+    roomGo.textContent = own ? 'Về lớp' : 'Đến';
+    roomGo.setAttribute('aria-label', 'Đến ' + room.name);
+    roomPin.hidden = false;
+    position(roomPin, room.point.x, room.point.z);
+  }
+
+  roomSelect.onchange = selectRoom;
+  roomGo.onclick = () => {
+    const room = rooms.get(roomSelect.value);
+    if (!room || !overlay.open || !canOpen() || fadeInProgress) return;
+    for (const offset of [0, -.35, .35]) {
+      const dest = room.point.clone().addScaledVector(room.normal, offset);
+      const y = floor(dest.x, dest.z, dest.y, .3);
+      if (y === null || Math.abs(y - dest.y) > .3) continue;
+      dest.y = y;
+      if (outdoorOpen(dest)) {
+        arrive(room, dest, room.angle);
+        return;
+      }
+    }
+    message.textContent = 'Lối vào phòng đang bị chắn. Bạn hãy chọn phòng khác.';
+  };
+
   function button(zone, mapMarker) {
     const element = document.createElement('button');
     element.type = 'button';
@@ -88,7 +163,8 @@ export function createCampusMap({ active, player, yaw, indoors, players, canOpen
       element.setAttribute('aria-label', zone.name);
       position(element, ...zone.anchor);
     } else {
-      element.textContent = zone.icon + ' ' + zone.name;
+      element.textContent = zone.icon + ' ' + zone.short;
+      element.setAttribute('aria-label', zone.name);
     }
     element.onclick = () => travel(zone);
     return element;
@@ -154,17 +230,23 @@ export function createCampusMap({ active, player, yaw, indoors, players, canOpen
 
   function locate(point) {
     if (indoors()) return classroomZone;
-    if (shownZone && within(shownZone, point, 1.05)) return shownZone;
+    for (const room of rooms.values()) {
+      if (Math.abs(point.y - room.point.y) < 1 && point.distanceToSquared(room.point) < 3 ** 2) return room;
+    }
+    if (shownZone?.areas && within(shownZone, point, 1.05)) return shownZone;
     return zones.find(zone => within(zone, point));
   }
 
   function refreshMap(point) {
     position(pin, point.x, point.z);
     pin.style.setProperty('--pin-angle', -yaw() + 'rad');
+    const current = shownZone?.point ? classroomZone : shownZone;
+    const selected = rooms.get(roomSelect.value);
+    roomPin.hidden = !selected || (Math.abs(point.y - selected.point.y) < 1 && point.distanceToSquared(selected.point) < 2 ** 2);
     for (const [zone, boxes] of outlines) {
-      for (const box of boxes) box.hidden = zone !== shownZone;
+      for (const box of boxes) box.hidden = zone !== current;
       for (const control of buttons.get(zone)) {
-        if (zone === shownZone) control.setAttribute('aria-current', 'location');
+        if (zone === current) control.setAttribute('aria-current', 'location');
         else control.removeAttribute('aria-current');
       }
     }
@@ -220,6 +302,8 @@ export function createCampusMap({ active, player, yaw, indoors, players, canOpen
   function start() {
     if (playing) return;
     playing = true;
+    if (rooms.has(userClass())) roomSelect.value = userClass();
+    else roomSelect.selectedIndex = 0;
     shownZone = undefined;
     candidate = undefined;
     samples = 0;
@@ -245,8 +329,10 @@ export function createCampusMap({ active, player, yaw, indoors, players, canOpen
     message.textContent = '';
     for (const entry of friends.values()) entry.node.remove();
     friends.clear();
+    selectRoom();
     refreshMap(player());
     overlay.showModal();
+    overlay.scrollTop = 0;
   }
 
   function dismiss() {
@@ -274,6 +360,10 @@ export function createCampusMap({ active, player, yaw, indoors, players, canOpen
       message.textContent = 'Chưa tìm được chỗ trống tại khu vực này.';
       return;
     }
+    arrive(zone, landing, angle);
+  }
+
+  function arrive(zone, landing, angle) {
     message.textContent = '';
     fadeInProgress = true;
     dismiss();
@@ -295,7 +385,7 @@ export function createCampusMap({ active, player, yaw, indoors, players, canOpen
 
   close.onclick = dismiss;
   overlay.addEventListener('close', stopInput);
-  return { start, stop, open, toggle() { if (overlay.open) dismiss(); else open(); },
+  return { prepareRooms, start, stop, open, toggle() { if (overlay.open) dismiss(); else open(); },
     placeNpc(name, point) {
       const marker = npcMarkers.get(name);
       if (marker) position(marker, point.x, point.z);

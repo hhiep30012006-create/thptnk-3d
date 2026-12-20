@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { brotliCompressSync, constants } = require('node:zlib');
 
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'assets', 'Nguyenkhuyen1989-LoiThongC2.glb');
@@ -38,3 +39,12 @@ if (fs.existsSync(output) && fs.statSync(output).size === expectedBytes && hashF
     fs.rmSync(temporary, { force: true });
   }
 }
+
+// Compress once during the build. The browser decodes the original, verified GLB.
+const packed = brotliCompressSync(fs.readFileSync(output), {
+  params: { [constants.BROTLI_PARAM_QUALITY]: 5 }
+});
+const compressed = path.join(splitDirectory, path.basename(output) + '.br');
+fs.writeFileSync(compressed + '.tmp', packed);
+fs.renameSync(compressed + '.tmp', compressed);
+console.log(`Campus download prepared (${packed.length} bytes with Brotli).`);

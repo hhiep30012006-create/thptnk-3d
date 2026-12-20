@@ -189,7 +189,16 @@ export class CameraController {
       // Constrain immediately on a hit. Ease outward as the obstacle clears.
       this.orbitFraction = Math.min(clear, lerp(this.orbitFraction, 1, 1 - Math.exp(-dt * COLLISION_RELEASE_RATE)));
       this.eye.lerpVectors(this.focus, this.eye, this.orbitFraction);
+      // With a rail behind the player, look through the doorway instead of at their back.
+      const close = 1 - smooth(clamp((this.eye.distanceTo(this.focus) - .85) / 1.25, 0, 1));
+      if (close > 0) {
+        this.eye.y = lerp(this.eye.y, y + CAMERA_VIEWS.first.height, close);
+        this.target.addScaledVector(this.forward, close);
+        this.target.y = lerp(this.target.y, y + CAMERA_VIEWS.first.height, close);
+      }
+      return 1 - close;
     }
+    return 1;
   }
 
   firstPersonPose(dt, room, moving) {
@@ -246,13 +255,13 @@ export class CameraController {
     // A map teleport already fades the screen. Reset the overview's follow lag across that distance.
     if (this.follow.distanceToSquared(this.previousFeet) > 8 ** 2) this.follow.copy(this.previousFeet);
     this.follow.lerp(this.previousFeet, 1 - Math.exp(-dt * CAMERA_VIEWS.overview.followRate));
+    let alpha = Number(this.mode !== CameraMode.FIRST);
     if (this.mode === CameraMode.FIRST) this.firstPersonPose(dt, room, moving);
     else if (this.mode === CameraMode.OVERVIEW) this.overviewPose(room);
-    else this.orbitPose(dt, room);
+    else alpha = this.orbitPose(dt, room);
 
     const preset = CAMERA_VIEWS[this.mode];
     const overview = Number(this.mode === CameraMode.OVERVIEW);
-    const alpha = Number(this.mode !== CameraMode.FIRST);
     this.rotation.setFromRotationMatrix(this.lookMatrix.lookAt(this.eye, this.target, UP));
     const camera = this.camera;
     camera.position.copy(this.eye);
@@ -376,9 +385,9 @@ export function createCameraProbe({ cellSize, cellKey, wallGrid, surfaceGrid, ob
         const bucket = grid.get(key);
         if (!bucket) continue;
         for (const entry of bucket) {
-          if (visited.has(entry)) continue;
+          if (!extent.intersectsBox(entry.box ?? entry) || visited.has(entry)) continue;
           visited.add(entry);
-          if (extent.intersectsBox(entry.box ?? entry)) candidates.push(entry);
+          candidates.push(entry);
         }
       }
     }

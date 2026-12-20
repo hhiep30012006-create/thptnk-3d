@@ -526,6 +526,13 @@ export function createClassroomSystems({ walker, getPlayer, getRoom, post, floor
 
   function prepare(campus) {
     campus.updateMatrixWorld(true);
+    // The former C2 connector left a second railing against the wall of 11B8.
+    // The outside guard is a separate strip at local Z = 2.13. Keep it intact.
+    const connector = named(campus, 'C2 connector • Edge protection and structure');
+    const rail = connector && meshWithMaterial(connector, /railing/i);
+    if (rail && named(campus, 'C2 • U block east • P201 • Door')) {
+      cutOpening(rail, [[0, 25.65, false], [0, 29.8, true], [2, .03, false], [2, .16, true]]);
+    }
     const rooms = new Map();
     const galleries = new Map();
     campus.traverseVisible(object => {

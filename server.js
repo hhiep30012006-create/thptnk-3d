@@ -650,6 +650,13 @@ async function handleApi(request, response, url) {
   sendJson(response, 404, { error: 'Không tìm thấy API.' });
 }
 
+function acceptsBrotli(request) {
+  return (request.headers['accept-encoding'] || '').split(',').some(item => {
+    const [coding, weight] = item.trim().toLowerCase().split(/\s*;\s*q\s*=\s*/);
+    return coding === 'br' && (weight === undefined || Number(weight) > 0);
+  });
+}
+
 function serveStatic(request, response, pathname) {
   let decoded;
   try { decoded = decodeURIComponent(pathname); }
@@ -687,6 +694,29 @@ function serveStatic(request, response, pathname) {
     }
     const type = MIME_TYPES[path.extname(fullPath).toLowerCase()] || 'application/octet-stream';
     const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', 'Content-Length': stats.size };
+    if (type === 'model/gltf-binary') {
+      // Keep the full model usable on a local checkout without build artifacts.
+      const tag = `W/"${stats.size}-${stats.mtimeMs}"`;
+      headers.ETag = tag;
+      headers.Vary = 'Accept-Encoding';
+      if (request.headers['if-none-match']?.split(/\s*,\s*/).includes(tag)) {
+        response.writeHead(304, { ETag: tag, Vary: headers.Vary, 'Cache-Control': headers['Cache-Control'] });
+        response.end();
+        return;
+      }
+      if (acceptsBrotli(request)) {
+        const packed = path.join(ROOT, 'release-assets', path.basename(fullPath) + '.br');
+        const compressed = fs.statSync(packed, { throwIfNoEntry: false });
+        if (compressed?.isFile() && compressed.mtimeMs >= stats.mtimeMs) {
+          headers['Content-Encoding'] = 'br';
+          headers['Content-Length'] = compressed.size;
+          response.writeHead(200, headers);
+          if (request.method === 'HEAD') response.end();
+          else fs.createReadStream(packed).on('error', error => response.destroy(error)).pipe(response);
+          return;
+        }
+      }
+    }
     let range;
     if (type === 'audio/mpeg') {
       headers['Accept-Ranges'] = 'bytes';

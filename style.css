@@ -389,8 +389,53 @@ body:not(.mobile-campus) #flowerQuest { top: max(169px, calc(env(safe-area-inset
   outline: 2px solid #fff1a5;
   outline-offset: 2px;
 }
-.map-sidebar h3 { margin: 0 0 7px; color: #f1cb88; font-size: 14px; }
-#mapZoneList { display: grid; gap: 5px; }
+.map-sidebar h3, #mapRooms label { display: block; margin: 0 0 7px; color: #f1cb88; font-size: 14px; font-weight: 700; }
+#mapRooms {
+  border: 1px solid #9edece55;
+  border-radius: 12px;
+  background: #213a34;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+#mapRooms label { color: #abebd9; }
+.map-room-actions { display: flex; gap: 7px; }
+#mapRoomSelect, #mapRoomGo {
+  min-height: 42px;
+  padding: 6px 10px;
+  border: 1px solid #a2dbc974;
+  border-radius: 8px;
+  font: 650 15px system-ui, sans-serif;
+  color: #fff9eb;
+  background: #172c29;
+  cursor: pointer;
+}
+#mapRoomSelect { min-width: 0; flex: 1; color-scheme: dark; }
+#mapRoomGo { min-width: 68px; background: #a5efd4; color: #13352e; }
+#mapRoomGo:hover { background: #cbffed; }
+#mapRoomDetails { margin-top: 7px; font-size: 12px; color: #d2ebdf; }
+#mapRoomDetails::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #a5efd4;
+}
+#mapRoomPin {
+  position: absolute;
+  z-index: 4;
+  transform: translate(-50%, -50%);
+  width: 18px;
+  height: 18px;
+  border: 3px solid #162e28;
+  border-radius: 50%;
+  background: #a5efd4;
+  box-shadow: 0 0 0 2px #caffee, 0 0 0 7px #64ffd754;
+  pointer-events: none;
+}
+#mapZoneList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-bottom: 16px; }
+.map-zone-choice { padding-inline: 6px; }
 #mapNpcList {
   display: grid;
   gap: 4px;
@@ -398,7 +443,7 @@ body:not(.mobile-campus) #flowerQuest { top: max(169px, calc(env(safe-area-inset
   font-size: 11px;
 }
 #mapMessage { margin: 8px 0 12px; color: #ffd2ab; font-size: 12px; }
-#mapMessage:empty { margin-top: 0; }
+#mapMessage:empty { display: none; }
 .map-npc, .map-friend, #mapPlayerPin {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -488,7 +533,7 @@ body:not(.mobile-campus) #flowerQuest { top: max(169px, calc(env(safe-area-inset
   .map-zone-point { min-height: 23px; font-size: 10px; }
   #mapNpcList { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 460px), (max-height: 450px) and (orientation: landscape) {
+@media (max-width: 815px), (max-height: 630px) {
   .map-zone-point { justify-content: center; width: 25px; height: 25px; padding: 0; }
   .map-point-label { display: none; }
 }

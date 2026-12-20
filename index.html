@@ -58,12 +58,21 @@
     <div class="map-layout">
       <div id="campusMapBoard">
         <img src="assets/campus-map.svg" alt="Sơ đồ 2D khuôn viên trường THPT Nguyễn Khuyến" decoding="async">
+        <span id="mapRoomPin" aria-hidden="true" hidden></span>
         <div id="mapPlayerPin"><span class="map-pin-tip" aria-hidden="true"></span><span class="map-pin-label">Bạn đang ở đây</span></div>
       </div>
       <aside class="map-sidebar" aria-label="Chú giải bản đồ">
+        <div id="mapRooms" hidden>
+          <label for="mapRoomSelect">Tìm phòng học</label>
+          <div class="map-room-actions">
+            <select id="mapRoomSelect"></select>
+            <button type="button" id="mapRoomGo">Đến</button>
+          </div>
+          <div id="mapRoomDetails" aria-live="polite"></div>
+        </div>
+        <p id="mapMessage" role="status"></p>
         <h3>Dịch chuyển nhanh</h3>
         <div id="mapZoneList"></div>
-        <p id="mapMessage" role="status"></p>
         <h3>Nhân vật</h3>
         <div id="mapNpcList"></div>
       </aside>

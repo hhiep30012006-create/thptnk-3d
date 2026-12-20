@@ -605,7 +605,9 @@ const groundProbeCache = { x: NaN, z: NaN, feetY: NaN, maxRise: NaN, surfaceY: n
 // Campus walkable outline (Blender XY maps to GLTF XZ), extended around the
 // sports field and volleyball court present in the GLB.
 const boundary = [
-  [-43,-117],[51,-117],[55,-113],[53,-100],[56,-80],[56,-70],[68,-68],[70,-53],
+  // Include the relocated north wing and its gallery up to the outside walls.
+  [-43,-117],[51,-117],[55,-113],[53.6,-103.6],[64.82,-103.6],[64.82,-85],
+  [55.25,-85],[56,-80],[56,-70],[68,-68],[70,-53],
   [84,-40],[105,-27],[106,-8],[115,3],[124,22],[125,38],[114,47],[97,50],
   [88,47],[74,36],[61,29],[49,26],[22,25],[-11,26],[-25,32],[-66,32],
   [-68,42],[-80,49],[-99,48],[-110,41],[-113,30],[-113,20],[-108,11],
@@ -633,12 +635,17 @@ const cameraSurfaceGrid = new Map();
 const campusRoofs = [];
 const playerCollisionBox = new THREE.Box3();
 const classroomFurniture = [];
+const staticBatches = [];
+const cameraFrustum = new THREE.Frustum();
+const viewProjection = new THREE.Matrix4();
 let fountainEffectGroup = null;
+let fountainDropletMesh = null;
 let fountainDroplets = [];
 let fountainRipples = [];
 let fountainMistMesh = null;
 let fountainMistParticles = [];
 let fountainSource = null;
+const fountainBounds = new THREE.Sphere();
 let introducedByGuard = false;
 let toastTimer = 0;
 let profile = null;
@@ -684,6 +691,7 @@ const activities = createCampusActivities({
 });
 const campusMap = createCampusMap({
   active: () => started,
+  userClass: () => profile?.className,
   player: () => avatar.position,
   yaw: () => cameraController.yaw,
   indoors: () => activities.insideClassroom,
@@ -1024,7 +1032,7 @@ function jumpPlayer() {
 }
 
 const packedCharacterMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .82 });
-function packCharacterPart(part) {
+function packSolidParts(part, material = packedCharacterMaterial) {
   const meshes = part.children.filter(child => child.isMesh && child.material.color && !child.material.map);
   if (meshes.length < 2) return;
   const geometries = meshes.map(mesh => {
@@ -1045,7 +1053,9 @@ function packCharacterPart(part) {
   for (const geometry of geometries) geometry.dispose();
   if (!packed) return;
   for (const mesh of meshes) mesh.removeFromParent();
-  part.add(new THREE.Mesh(packed, packedCharacterMaterial));
+  const mesh = new THREE.Mesh(packed, material);
+  part.add(mesh);
+  return mesh;
 }
 
 function instanceCampusProps(campus) {
@@ -1101,7 +1111,17 @@ function batchCampusMeshes(campus) {
   const inverseWorld = campus.matrixWorld.clone().invert();
   const palettes = new Map();
   const position = new THREE.Vector3();
+  const doorMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .75, side: THREE.DoubleSide });
   campus.traverse(object => {
+    // Keep the actual hinge and collision volume, draw its coloured parts together.
+    if (object.userData.classroomMovingDoor && !object.parent?.userData.classroomMovingDoor) {
+      const panel = packSolidParts(object, doorMaterial);
+      if (panel) {
+        panel.userData.classroomMovingDoor = true;
+        panel.receiveShadow = true;
+      }
+      return;
+    }
     if (!object.isMesh || !object.visible || object.userData.collision || object.userData.classroomMovingDoor
       || object.userData.classroomSurface || object.isSkinnedMesh || object.isInstancedMesh
       || /^Batch_Fence_/.test(object.name)
@@ -1120,12 +1140,16 @@ function batchCampusMeshes(campus) {
     const attributes = canPackColor ? 'position,normal' : Object.keys(geometry.attributes).sort().join(',');
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     geometry.boundingBox.getCenter(position).applyMatrix4(object.matrixWorld);
-    const sector = Math.floor(position.x / 64) + ',' + Math.floor(position.z / 64);
+    // Current GLB exports chairs and desks as individual groups, not instances.
+    // Keep their draw batches independent of the building shell and interaction targets.
+    const furniture = /•_(?:Chair|Desk)_\d/.test(object.parent?.name ?? '');
+    const span = furniture ? 16 : canPackColor ? 32 : 64;
+    const sector = (furniture ? 'f' : '') + Math.floor(position.x / span) + ',' + Math.floor(position.z / span);
     const key = prefix + '|' + attributes + '|' + sector + '|' + Boolean(object.userData.clearDayCaster);
-    if (!groups.has(key)) groups.set(key, { objects: [], palette });
+    if (!groups.has(key)) groups.set(key, { objects: [], palette, furniture });
     groups.get(key).objects.push(object);
   });
-  for (const { objects, palette } of groups.values()) {
+  for (const { objects, palette, furniture } of groups.values()) {
     if (objects.length < 2) continue;
     const copies = objects.map(object => {
       const transform = new THREE.Matrix4().multiplyMatrices(inverseWorld, object.matrixWorld);
@@ -1164,6 +1188,10 @@ function batchCampusMeshes(campus) {
     batch.receiveShadow = true;
     batch.userData.clearDayCaster = objects[0].userData.clearDayCaster;
     campus.add(batch);
+    combined.computeBoundingBox();
+    const bounds = combined.boundingBox.clone().applyMatrix4(campus.matrixWorld);
+    if (furniture) classroomFurniture.push({ part: batch, bounds });
+    else staticBatches.push({ batch, bounds });
     for (const object of objects) collisionMeshes.attach(object);
   }
 }
@@ -1263,9 +1291,15 @@ function optimiseCampusVisibility(campus) {
   for (const { mesh, classroomDetail } of instances) splitCampusInstances(mesh, classroomDetail);
 }
 
-function updateFurnitureVisibility() {
+function updateCampusVisibility() {
+  // A batch's sphere can span the whole courtyard for long, thin walls.
+  // Retain off-camera shadow casters so their shadows remain visible.
+  for (const { batch, bounds } of staticBatches) {
+    batch.visible = batch.castShadow || cameraFrustum.intersectsBox(bounds);
+  }
   for (const { part, bounds } of classroomFurniture) {
-    part.visible = bounds.distanceToPoint(camera.position) < 38;
+    part.visible = bounds.distanceToPoint(camera.position) < 38
+      && (!bounds.isBox3 || cameraFrustum.intersectsBox(bounds));
   }
 }
 
@@ -1505,6 +1539,7 @@ function createFountainEffect(campus) {
     nozzleCenter.z
   );
   fountainSource = source.clone();
+  fountainBounds.set(source, Math.max(poolSize.x, poolSize.z) * .3 + 3);
 
   fountainEffectGroup = new THREE.Group();
   fountainEffectGroup.name = 'HieuUngNuocDaiPhun';
@@ -1524,6 +1559,7 @@ function createFountainEffect(campus) {
   });
   const dropletGeometry = new THREE.SphereGeometry(0.065, 8, 6);
   const jetCount = 8;
+  const jets = [], cores = [];
 
   for (let i = 0; i < jetCount; i++) {
     const angle = (Math.PI * 2 * i) / jetCount + Math.PI / 8;
@@ -1541,20 +1577,11 @@ function createFountainEffect(campus) {
       THREE.MathUtils.lerp(start.z, landing.z, 0.52)
     );
     const curve = new THREE.CatmullRomCurve3([start, mid, landing]);
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 30, 0.055, 6, false), outerWater);
-    tube.name = `TiaNuoc_${i + 1}`;
-    fountainEffectGroup.add(tube);
-    const core = new THREE.Mesh(new THREE.TubeGeometry(curve, 30, 0.018, 5, false), innerWater);
-    core.name = `LoiTiaNuoc_${i + 1}`;
-    fountainEffectGroup.add(core);
+    jets.push(new THREE.TubeGeometry(curve, 30, 0.055, 6, false));
+    cores.push(new THREE.TubeGeometry(curve, 30, 0.018, 5, false));
 
     for (let j = 0; j < 4; j++) {
-      const droplet = new THREE.Mesh(dropletGeometry, dropletMaterial);
-      droplet.userData.curve = curve;
-      droplet.userData.phase = (j / 4 + i * 0.071) % 1;
-      droplet.scale.setScalar(0.7 + ((i + j) % 3) * 0.18);
-      fountainEffectGroup.add(droplet);
-      fountainDroplets.push(droplet);
+      fountainDroplets.push({ curve, phase: (j / 4 + i * 0.071) % 1, size: 0.7 + ((i + j) % 3) * 0.18 });
     }
 
     for (let j = 0; j < 2; j++) {
@@ -1571,6 +1598,15 @@ function createFountainEffect(campus) {
     }
   }
 
+  for (const [tubes, material] of [[jets, outerWater], [cores, innerWater]]) {
+    fountainEffectGroup.add(new THREE.Mesh(mergeGeometries(tubes), material));
+    for (const geometry of tubes) geometry.dispose();
+  }
+  fountainDropletMesh = new THREE.InstancedMesh(dropletGeometry, dropletMaterial, fountainDroplets.length);
+  fountainDropletMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  fountainDropletMesh.frustumCulled = false;
+  fountainEffectGroup.add(fountainDropletMesh);
+
   // Fine spray follows small outward arcs from the same nozzle, like a light drizzle.
   const mistCount = 120;
   const mistGeometry = new THREE.SphereGeometry(0.03, 6, 5);
@@ -1578,6 +1614,7 @@ function createFountainEffect(campus) {
     color: 0xaee8ff, transparent: true, opacity: 0.85, depthWrite: false
   });
   fountainMistMesh = new THREE.InstancedMesh(mistGeometry, mistMaterial, mistCount);
+  fountainMistMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   fountainMistMesh.name = 'HatNuocMuaPhun';
   fountainMistMesh.frustumCulled = false;
   fountainMistMesh.userData.dummy = new THREE.Object3D();
@@ -1607,11 +1644,18 @@ function createFountainEffect(campus) {
 }
 
 function animateFountain(time) {
-  for (const droplet of fountainDroplets) {
-    const t = (time * 0.42 + droplet.userData.phase) % 1;
-    droplet.position.copy(droplet.userData.curve.getPointAt(t));
-    droplet.visible = t > 0.06 && t < 0.97;
+  const transform = fountainMistMesh.userData.dummy;
+  let count = 0;
+  for (const { curve, phase, size } of fountainDroplets) {
+    const t = (time * 0.42 + phase) % 1;
+    if (t <= .06 || t >= .97) continue;
+    curve.getPointAt(t, transform.position);
+    transform.scale.setScalar(size);
+    transform.updateMatrix();
+    fountainDropletMesh.setMatrixAt(count++, transform.matrix);
   }
+  fountainDropletMesh.count = count;
+  fountainDropletMesh.instanceMatrix.needsUpdate = true;
   for (const ripple of fountainRipples) {
     const t = (time * 0.34 + ripple.userData.phase) % 1;
     const scale = 0.22 + t * 0.75;
@@ -1974,7 +2018,7 @@ function addPlayerHead(owner, skin, girl, y, profile) {
   face.name = 'characterFace';
   head.add(face);
   owner.userData.face = { face, frames, pivot, frame: 0 };
-  packCharacterPart(head);
+  packSolidParts(head);
 }
 
 const campusPortraits = {
@@ -2227,7 +2271,7 @@ function makeAvatar(kind, outfit = {}) {
   root.userData.ankles = ankles;
   root.userData.elbows = elbows;
   root.userData.gait = { phase: 0, amount: 0, run: 0, girl, hipHeight, lowerLeg: -shoeBase - .065 };
-  for (const part of [bodyPivot, ...legs, ...knees, ...ankles, ...arms, ...elbows]) packCharacterPart(part);
+  for (const part of [bodyPivot, ...legs, ...knees, ...ankles, ...arms, ...elbows]) packSolidParts(part);
   root.traverse(mesh => {
     if (!mesh.isMesh || mesh.name === 'characterFace') return;
     mesh.castShadow = mesh.receiveShadow = true;
@@ -2388,7 +2432,7 @@ function makeNpc(name, kind, x, z, style = {}) {
     box(.245,.305,.054,mat(style.book),-.035,-.375,.171,lessonBook);
     box(.211,.264,.056,white,-.035,-.375,.169,lessonBook);
     box(.251,.311,.017,mat(style.book),-.035,-.375,.212,lessonBook);
-    packCharacterPart(lessonBook);
+    packSolidParts(lessonBook);
   }
   if (name === 'Thầy giáo') {
     box(.208,.232,.050,mat(0x644437),-.018,-.406,.093,arms[1]);
@@ -2426,7 +2470,7 @@ function makeNpc(name, kind, x, z, style = {}) {
   }
   bodyPivot.position.y=1.04;
   root.add(bodyPivot);
-  for (const part of [bodyPivot, ...legs, ...arms]) packCharacterPart(part);
+  for (const part of [bodyPivot, ...legs, ...arms]) packSolidParts(part);
   const referenceY = style.floor ?? 0;
   root.position.set(x, findWalkSurface(x, z, referenceY) ?? referenceY, z);
   scene.add(root);
@@ -2554,7 +2598,7 @@ function createGateHorse(campus) {
     oval(eyes, pupil, side * .195, .001, .252, .023, .025, .026);
   }
 
-  for (const group of [root, head, tail, eyes]) packCharacterPart(group);
+  for (const group of [root, head, tail, eyes]) packSolidParts(group);
   scene.add(root);
   addObstacleToGrid(new THREE.Box3(
     new THREE.Vector3(x - .32, root.position.y, wall),
@@ -3459,6 +3503,16 @@ $('#rotateCharacter').addEventListener('click', event => {
   renderCharacterPreview($('#gender').value, readUniformChoice());
 });
 
+function makeLocalAvatar(profile) {
+  const root = makeAvatar(profile.gender, profile.outfit);
+  // A camera fade must never change NPCs or other students sharing the vertex palette.
+  const localPalette = packedCharacterMaterial.clone();
+  root.traverse(mesh => {
+    if (mesh.material === packedCharacterMaterial) mesh.material = localPalette;
+  });
+  return root;
+}
+
 function setProfile(p) {
   profile = p;
   localStorage.setItem('nguyen-khuyen-student', JSON.stringify(p));
@@ -3466,7 +3520,7 @@ function setProfile(p) {
   $('#studentClass').textContent = `${p.role === 'alumni' ? 'Cựu học sinh' : 'Học sinh'} · Lớp ${p.className} · Niên khóa ${p.year}–${+p.year+3}`;
   if (avatar) {
     scene.remove(avatar);
-    avatar = makeAvatar(p.gender, p.outfit);
+    avatar = makeLocalAvatar(p);
     scene.add(avatar);
   }
 }
@@ -3526,6 +3580,7 @@ campusLoader.load(
     if (!campus.userData.schoolClassSignsBaked) startFeature('classroom signs', () => updateSchoolClassSigns(campus));
     startFeature('classroom anchors', () => activities.classrooms.prepare(campus));
     startFeature('colliders', () => buildCampusColliders(campus));
+    startFeature('room directory', () => campusMap.prepareRooms(campus));
     startFeature('night lighting', () => createCampusLampLights(campus));
     startFeature('tree shadows', () => collectTreeShadowAnchors(campus));
     morningBeams = startFeature('morning beams', () => createMorningSunbeams(scenesOfDay[0].direction, mobile));
@@ -3554,7 +3609,8 @@ campusLoader.load(
     $('#startBtn').disabled = uniformViolations(readUniformChoice()).length > 0;
   },
   event => {
-    if (event.total) $('#loadPct').textContent = ` ${Math.round(event.loaded/event.total*100)}%`;
+    // FileLoader reports decoded bytes, while Content-Length may be compressed.
+    $('#loadPct').textContent = ` ${(event.loaded / 1e6).toFixed(1)} MB`;
   },
   error => {
     console.error(error);
@@ -3624,7 +3680,7 @@ $('#profileForm').addEventListener('submit', event => {
   playerWasNearPrincipal=false;
   playerGreetingStart=null;
   if (!avatar) {
-    avatar = makeAvatar(profile.gender, profile.outfit);
+    avatar = makeLocalAvatar(profile);
     scene.add(avatar);
   }
   started = true;
@@ -4048,13 +4104,16 @@ renderer.setAnimationLoop(() => {
   }
   activities.update(dt, clock.elapsedTime, started);
   camera.updateMatrixWorld();
+  viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  cameraFrustum.setFromProjectionMatrix(viewProjection);
   animateFallingLeaves(dt, clock.elapsedTime);
   lighting.frame(performance.now());
   scene.fog.density = campusFogDensity * (started ? cameraController.fogFactor : 1);
   traffic.update(dt, currentDay.night, started);
   if (lighting.fadeStart === null && currentDay.lamps > .002) updateNightLights();
   if (fountainEffectGroup) {
-    fountainEffectGroup.visible = !activities.insideClassroom && camera.position.distanceToSquared(fountainSource) < 80 ** 2;
+    fountainEffectGroup.visible = !activities.insideClassroom && camera.position.distanceToSquared(fountainSource) < 80 ** 2
+      && cameraFrustum.intersectsSphere(fountainBounds);
     if (fountainEffectGroup.visible) animateFountain(clock.elapsedTime);
   }
   const checkNameTags = clock.elapsedTime >= nextNameTagCheck;
@@ -4064,7 +4123,7 @@ renderer.setAnimationLoop(() => {
   updateRoomNetwork(dt);
   updateRemotePlayers(dt,clock.elapsedTime);
   updateCampusShadows(clock.elapsedTime);
-  updateFurnitureVisibility();
+  updateCampusVisibility();
   renderer.render(scene,camera);
 });
 
