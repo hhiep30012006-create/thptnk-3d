@@ -9,6 +9,8 @@ import { createCampusSound } from './campus-audio.js';
 import { createFlowerBouquet } from './campus-flowers.js';
 import { addTeachersDayBanner, teachersDayBackdropName } from './campus-banner.js';
 import { createCampusTraffic } from './campus-traffic.js';
+import { buildGateMascot } from './assets/gate-mascot.js';
+import { createRoadLights } from './assets/road-lights.js';
 import { createRides } from './assets/rides.js';
 import { createCampusMap } from './campus-map.js';
 import { createFestival } from './assets/festival.js';
@@ -213,6 +215,7 @@ moonCore.scale.setScalar(2.5);
 moonCore.renderOrder=6;
 scene.add(moonCore);
 const lampAnchors = [];
+const lampFocus = new THREE.Vector3();
 const campusLampLights = Array.from({ length: mobile ? 3 : 6 }, () => {
   const light = new THREE.PointLight(0xffd59a, 0, 22, 2);
   light.visible = false;
@@ -222,6 +225,7 @@ const campusLampLights = Array.from({ length: mobile ? 3 : 6 }, () => {
 let nextNightLightUpdate = 0;
 let exteriorLightBudget = () => campusLampLights.length;
 const glowingLampMaterials=[];
+let setRoadLighting;
 
 const cloudClusters = [];
 const clearCloudWisps = [];
@@ -474,6 +478,7 @@ function applyDayLighting() {
   for (const { sprite } of clearCloudWisps) sprite.visible = clearSky > .005;
   applySunShadowSettings(clearSky);
   for (const material of glowingLampMaterials) material.emissiveIntensity = currentDay.lamps * .9;
+  setRoadLighting?.(currentDay.lamps);
   updateNightLights();
 }
 
@@ -500,12 +505,14 @@ const lighting = new LightingController((from, to, weight) => {
 });
 
 const previewView = new URLSearchParams(location.search).get('xem');
+const nightPreview = previewView === 'denduong' || new URLSearchParams(location.search).get('gio') === 'dem';
 const daylightPreview = ['san', 'giaovien', 'hangrao', 'daylop', 'raotay', 'nhaxe', 'hanhlang', 'hiep06', 'duongchay', 'bongchuyen', 'nhiemvu','quocphong','keoco','cauca','ql37','congphu','xemay','xedap'].includes(previewView);
 function syncLightingClock() {
   const now = new Date();
   const monotonic = performance.now();
   // Only architectural previews fix the sun, leaving the device clock live.
-  const previewSun = daylightPreview ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), 10) : now;
+  const previewSun = nightPreview || daylightPreview
+    ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), nightPreview ? 21 : 10) : now;
   lighting.tick(previewSun, monotonic);
   lighting.frame(monotonic);
   syncEnvironmentStatus(now);
@@ -516,7 +523,7 @@ function updateNightLights() {
   const shouldReplace = performance.now() >= nextNightLightUpdate;
   if (shouldReplace) {
     nextNightLightUpdate = performance.now() + 250;
-    lampAnchors.sort((a, b) => a.position.distanceToSquared(camera.position) - b.position.distanceToSquared(camera.position));
+    lampAnchors.sort((a, b) => a.position.distanceToSquared(lampFocus) - b.position.distanceToSquared(lampFocus));
   }
   const budget = exteriorLightBudget();
   for (let i = 0; i < campusLampLights.length; i++) {
@@ -636,6 +643,8 @@ if (previewView === 'xedap') {
   Object.assign(walker, { x: 20, z: -15, yaw: -Math.PI / 2 });
 } else if (previewView === 'ql37') {
   Object.assign(walker, { x: 7.5, z: 5.2, yaw: Math.PI });
+} else if (previewView === 'denduong') {
+  Object.assign(walker, { x: -8.3, z: 5.14, yaw: -1.72 });
 } else if (previewView === 'quocphong') {
   Object.assign(walker,{x:-20,z:-54.3,yaw:Math.PI/2});
 } else if (previewView === 'keoco') {
@@ -647,7 +656,7 @@ if (previewView === 'xedap') {
 } else if (previewView === 'duongchay') {
   Object.assign(walker, { x: -12, z: -108.825, yaw: -Math.PI / 2 });
 } else if (previewView === 'hiep06') {
-  Object.assign(walker, { x: 15.3, z: 1.5 });
+  Object.assign(walker, { x: 14.5, z: -.35, yaw: .035 });
 } else if (previewView === 'giaovien') {
   Object.assign(walker, { x: -18.6, z: -32.5, yaw: Math.PI });
 } else if (previewView === 'raotay') {
@@ -795,7 +804,11 @@ const cameraController = new CameraController({
     }
   }
 });
-if (daylightPreview) {
+if (daylightPreview || previewView === 'denduong') {
+  if (previewView === 'hiep06') {
+    cameraController.distance = 4.5;
+    if (cameraController.mode === CameraMode.FIRST) walker.yaw = .55;
+  }
   cameraController.lift = previewView === 'nhiemvu' ? 4.6
     : ['duongchay','bongchuyen','quocphong','keoco'].includes(previewView) ? 3.55 : 1.95;
 }
@@ -1407,6 +1420,10 @@ function createCampusLampLights(campus) {
       };
       object.material = Array.isArray(object.material) ? object.material.map(glowWindow) : glowWindow(object.material);
     }
+    if (/^Lamp_Path_\d+$/.test(object.name)) {
+      const lens = object.localToWorld(new THREE.Vector3(.65,3.50,0));
+      addLamp(lens,0xffdea4,17,54,true);
+    }
     if (!/^BongDen(?:Phai|Trai)_\d+$/.test(object.name)) return;
     const box = new THREE.Box3().setFromObject(object);
     const point = box.getCenter(new THREE.Vector3());
@@ -1475,6 +1492,8 @@ function createCampusLampLights(campus) {
     scene.add(covers);
     glowingLampMaterials.push(fixture);
   }
+  setRoadLighting = createRoadLights({campus,scene,pack:packSolidParts,addLamp,
+    addObstacle:addObstacleToGrid});
   nextNightLightUpdate = 0;
   updateEnvironmentLighting();
 }
@@ -2617,87 +2636,7 @@ function createGateHorse(campus) {
   root.name = gateHorseName;
   root.position.set(x, findWalkSurface(x, wall + .46, .35) ?? .35, wall + .016);
 
-  const coat = makeMat(0x55301f);
-  const cheek = makeMat(0x623a29);
-  const mane = makeMat(0x241b18);
-  const muzzle = makeMat(0x947764);
-  const hoof = makeMat(0x332826);
-  const pupil = makeMat(0x17110e);
-  const eyeWhite = makeMat(0xf0dcc3);
-  const innerEar = makeMat(0x996650);
-  const part = (parent, width, height, depth, material, px, py, pz) => {
-    const piece = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
-    piece.position.set(px, py, pz);
-    parent.add(piece);
-    return piece;
-  };
-  const up = new THREE.Vector3(0, 1, 0);
-  const segment = (parent, material, width, depth, from, to) => {
-    const a = new THREE.Vector3(...from);
-    const b = new THREE.Vector3(...to);
-    const middle = a.clone().lerp(b, .5);
-    const piece = part(parent, width, a.distanceTo(b), depth, material, middle.x, middle.y, middle.z);
-    piece.quaternion.setFromUnitVectors(up, b.sub(a).normalize());
-    return piece;
-  };
-
-  // +Z faces the sidewalk. Both the back and the lifted hoof meet the pillar plane.
-  part(root, .61, .90, .50, coat, 0, 1.20, .255);
-  part(root, .62, .38, .49, coat, 0, .79, .25);
-  part(root, .49, .41, .42, cheek, 0, 1.55, .34);
-  segment(root, coat, .33, .34, [0, 1.45, .3], [0, 1.96, .54]);
-  segment(root, mane, .24, .15, [0, 1.51, .12], [0, 2.02, .40]);
-
-  // One hind leg stands on the ground. The other angles back against the wall.
-  segment(root, coat, .21, .22, [-.205, .79, .30], [-.25, .43, .39]);
-  segment(root, coat, .15, .16, [-.25, .44, .39], [-.25, .11, .43]);
-  part(root, .19, .13, .22, hoof, -.25, .065, .46);
-  segment(root, coat, .21, .22, [.23, .81, .27], [.29, .52, .48]);
-  segment(root, coat, .15, .15, [.29, .53, .48], [.31, .52, .11]);
-  part(root, .19, .15, .19, hoof, .31, .52, .095);
-
-  for (const side of [-1, 1]) {
-    const foreX = side * .273;
-    const shift = side > 0 ? .065 : 0;
-    segment(root, coat, .15, .17, [foreX, 1.55, .43], [foreX, 1.30, .57]);
-    segment(root, cheek, .125, .14, [foreX, 1.31, .57], [foreX, 1.03 + shift, .56]);
-    part(root, .147, .108, .16, hoof, foreX, .99 + shift, .574);
-  }
-
-  const tail = new THREE.Group();
-  tail.position.set(-.2, .86, .109);
-  root.add(tail);
-  segment(tail, mane, .126, .15, [0, 0, 0], [-.12, -.31, .027]);
-  segment(tail, mane, .15, .15, [-.12, -.27, .025], [-.17, -.51, .10]);
-
-  const head = new THREE.Group();
-  head.position.set(0, 1.92, .51);
-  root.add(head);
-  part(head, .384, .38, .35, coat, 0, .083, .108);
-  part(head, .31, .25, .34, cheek, 0, .019, .252);
-  part(head, .333, .211, .206, muzzle, 0, -.047, .392);
-  part(head, .278, .024, .022, coat, 0, -.117, .498);
-  part(head, .25, .102, .22, mane, 0, .239, .076);
-  part(head, .2, .085, .135, mane, -.053, .207, .233).rotation.z = -.19;
-  const eyes = new THREE.Group();
-  eyes.position.y = .121;
-  head.add(eyes);
-  const eyeGeometry = new THREE.SphereGeometry(1, 8, 5);
-  const oval = (parent, material, px, py, pz, sx, sy, sz) => {
-    const piece = new THREE.Mesh(eyeGeometry, material);
-    piece.position.set(px, py, pz);
-    piece.scale.set(sx, sy, sz);
-    parent.add(piece);
-  };
-  for (const side of [-1, 1]) {
-    part(head, .095, .201, .106, coat, side * .121, .319, .064).rotation.z = -side * .18;
-    part(head, .049, .124, .023, innerEar, side * .132, .337, .127).rotation.z = -side * .18;
-    oval(head, pupil, side * .087, -.032, .493, .027, .019, .011);
-    oval(eyes, eyeWhite, side * .181, 0, .232, .035, .034, .038);
-    oval(eyes, pupil, side * .195, .001, .252, .023, .025, .026);
-  }
-
-  for (const group of [root, head, tail, eyes]) packSolidParts(group);
+  const {head,tail,eyes} = buildGateMascot(root, packSolidParts);
   scene.add(root);
   addObstacleToGrid(new THREE.Box3(
     new THREE.Vector3(x - .32, root.position.y, wall),
@@ -2733,15 +2672,17 @@ function updateGateHorse(dt, time, distanceCheck) {
   const talking = conversation.talking;
   const near = dx * dx + dz * dz < 22 ** 2;
   if (near) {
-    const turn = talking ? THREE.MathUtils.clamp(Math.atan2(dx, dz), -.86, .86) : -.27;
+    const facing = THREE.MathUtils.clamp(Math.atan2(dx, dz), -.86, .86);
+    const turn = talking ? facing : dz > 0 && dx*dx+dz*dz < 28 ? facing*.72 : -.27;
     head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, turn, 1 - Math.exp(-dt * 6));
     const bold = conversation.mood === 'bold';
-    head.rotation.x = .09 + (talking ? Math.sin(age / (bold ? 135 : 180)) * Math.exp(-age / 930) * (bold ? .27 : .17) : 0);
+    head.rotation.x = .055 + (talking ? Math.sin(age / (bold ? 135 : 180)) * Math.exp(-age / 930) * (bold ? .27 : .17) : .031*Math.sin(time*1.6));
     head.rotation.z = bold ? Math.sin(age / 110) * Math.exp(-age / 650) * .11 : 0;
     tail.rotation.z = Math.sin(time * 1.7) * .13;
-    eyes.scale.y = conversation.mood === 'smile' ? .15 : time % 5.6 > 5.46 ? .08 : 1;
+    const blink = THREE.MathUtils.smoothstep(Math.abs(time % 5.6 - 5.44), .018, .106);
+    eyes.scale.y = conversation.mood === 'smile' ? .15 : .08 + .92*blink;
   }
-  anchor.set(0, 2.62, .62).add(root.position).project(camera);
+  anchor.set(0, 2.69, .62).add(root.position).project(camera);
   projectNpcTag(tag, anchor, distanceCheck, distanceCheck ? root.position.distanceToSquared(walker) : 0, talking);
   conversation.project(anchor);
 }
@@ -3813,7 +3754,7 @@ $('#profileForm').addEventListener('submit', event => {
     error.hidden = false;
     return;
   }
-  if(!roomSpawnOffsetApplied && !['nhiemvu','bongchuyen','quocphong','keoco','cauca','ql37','congphu','xemay','xedap'].includes(previewView)){
+  if(!roomSpawnOffsetApplied && !['nhiemvu','bongchuyen','quocphong','keoco','cauca','ql37','congphu','xemay','xedap','hiep06','denduong'].includes(previewView)){
     const angle=Math.random()*Math.PI*2;
     const radius=0.35+Math.random()*0.9;
     const x = walker.x + Math.cos(angle) * radius;
@@ -4300,6 +4241,8 @@ renderer.setAnimationLoop(() => {
   viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   cameraFrustum.setFromProjectionMatrix(viewProjection);
   animateFallingLeaves(dt, clock.elapsedTime);
+  lampFocus.copy(camera.position);
+  if (started) lampFocus.lerp(walker,.8);
   lighting.frame(performance.now());
   scene.fog.density = campusFogDensity * (started ? cameraController.fogFactor : 1);
   traffic.update(dt, currentDay.night, started);
