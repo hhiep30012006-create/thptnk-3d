@@ -710,7 +710,11 @@ let playerGreetingStart = null;
 const ROOM_API_ORIGIN = location.origin;
 let roomPollController = null;
 let roomConnectionGeneration = 0;
+let roomRetryTimer;
+let roomRetryDelay = 1500;
+let activityQueue = Promise.resolve();
 let roomId = '';
+let roomSessionKey = '';
 let roomJoined = false;
 let roomSendClock = 0;
 let lastPresenceInput = performance.now();
@@ -725,6 +729,7 @@ const sound = createCampusSound(() => walker);
 const activities = createCampusActivities({
   scene, camera, renderer, walker, keys,
   post: roomPost,
+  onCatch: () => trackActivity('fish'),
   getPlayer: () => avatar,
   getProfile: () => profile,
   setFace,
@@ -815,6 +820,7 @@ if (daylightPreview || previewView === 'denduong') {
 for (const button of cameraButtons) button.addEventListener('click', () => cameraController.cycleMode());
 let sports;
 const festival = createFestival({
+  trackActivity,
   props:()=>sports,network:{id:()=>roomJoined?roomId:'',post:roomPost,remotePlayers},
   scene, camera, controller:cameraController, sound, profile:()=>profile, player:()=>avatar,
   team:()=>footballPlayers, ball:()=>footballBall, reset:resetPlayerInput, notice:showToast,
@@ -2998,9 +3004,23 @@ function updateRoomCount() {
   if(count) count.textContent=String((roomJoined?1:0)+remotePlayers.size);
 }
 
+function trackActivity(kind, game, stars) {
+  if (!roomJoined || !roomId) return;
+  const id = roomId;
+  // Preserve finish/start order when the player immediately switches games.
+  activityQueue = activityQueue.then(() => {
+    if (id===roomId && roomJoined)
+      return roomPost('/api/activity',{id,kind,game,stars},AbortSignal.timeout(5000));
+  }).catch(()=>{
+    if (kind==='finish' && stars>0 && id===roomId)
+      showToast('Chưa xác nhận được sao chung. Kỷ lục cá nhân vẫn giữ trên máy.');
+  });
+}
+
 function roomPost(path,payload,signal) {
+  const sessionKey = payload.sessionKey ?? (payload.id === roomId ? roomSessionKey : undefined);
   return fetch(`${ROOM_API_ORIGIN}${path}`,{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,sessionKey}),signal
   }).then(async response=>{
     const result=await response.json().catch(()=>({}));
     if(!response.ok) throw Object.assign(new Error(result.error||`Lỗi máy chủ (${response.status})`), { status: response.status });
@@ -3193,7 +3213,9 @@ function removeRemotePlayer(id) {
 }
 
 function handleRoomEvent(type,data) {
-  if(type==='rides'){
+  if(type==='community'){
+    festival.community(data);
+  }else if(type==='rides'){
     rides.sync(data);
   }else if(type==='player-presence'){
     presence.setStatus(data.id, data.status);
@@ -3245,7 +3267,7 @@ async function pollRoomEvents(generation) {
       for(const item of result.events||[]) handleRoomEvent(item.event,item.data);
     }catch(error){
       if(controller.signal.aborted||generation!==roomConnectionGeneration) return;
-      if(error.status===404){ void connectRoom(); return; }
+      if(error.status===404 || error.status===410){ void connectRoom(); return; }
       setRoomStatus('Mạng chập chờn · đang kết nối lại…');
       await new Promise(resolve=>setTimeout(resolve,400));
     }finally{
@@ -3255,8 +3277,12 @@ async function pollRoomEvents(generation) {
 }
 
 async function connectRoom() {
+  clearTimeout(roomRetryTimer);
+  activityQueue=Promise.resolve();
+  festival.community(null);
   rides.reset();
   activities.resetParkingConnection();
+  roomSessionKey='';
   roomConnectionGeneration++;
   const generation=roomConnectionGeneration;
   roomPollController?.abort();
@@ -3267,11 +3293,12 @@ async function connectRoom() {
   presence.reset();
   setRoomStatus('Đang nối máy chủ…');
   try{
-    const response=await fetch(`${ROOM_API_ORIGIN}/api/connect?room=nguyen-khuyen`,{cache:'no-store'});
+    const response=await fetch(`${ROOM_API_ORIGIN}/api/connect?room=nguyen-khuyen`,{cache:'no-store',signal:AbortSignal.timeout(15000)});
     const data=await response.json().catch(()=>({}));
     if(!response.ok) throw new Error(data.error||`Lỗi máy chủ (${response.status})`);
-    if(generation!==roomConnectionGeneration){roomPost('/api/leave',{id:data.id}).catch(()=>{});return;}
+    if(generation!==roomConnectionGeneration){roomPost('/api/leave',{id:data.id,sessionKey:data.sessionKey}).catch(()=>{});return;}
     roomId=data.id;
+    roomSessionKey=data.sessionKey;
     activities.classrooms.restoreBoards(data.classroomBoards || []);
     if(Number.isFinite(data.serverTime)) roomServerClockOffsetMs=data.serverTime-Date.now();
     for(const remote of remotePlayers.values()){
@@ -3281,7 +3308,6 @@ async function connectRoom() {
     }
     remotePlayers.clear();
     for(const player of data.players||[]) addRemotePlayer(player);
-    appendRoomMessages(data.messages||[]);
     const joiningId = roomId;
     const status = localPresenceStatus();
     await roomPost('/api/join',{
@@ -3289,9 +3315,16 @@ async function connectRoom() {
       status,
       profile:{name:profile.name,className:profile.className,year:profile.year,role:profile.role,gender:profile.gender,outfit:profile.outfit},
       position:{x:walker.x,y:walker.y,z:walker.z,yaw:walker.yaw,prop:avatar?.userData.flowerBouquet?.name || avatar?.userData.campusProp?.name || ''}
-    });
-    if(generation!==roomConnectionGeneration){roomPost('/api/leave',{id:joiningId}).catch(()=>{});return;}
+    },AbortSignal.timeout(10000));
+    if(generation!==roomConnectionGeneration){roomPost('/api/leave',{id:joiningId,sessionKey:data.sessionKey}).catch(()=>{});return;}
     roomJoined=true;
+    roomRetryDelay=1500;
+    if (festival.activeGame) trackActivity('start',festival.activeGame);
+    if (data.messages?.length) {
+      $('#chatMessages')?.replaceChildren();
+      appendRoomMessages(data.messages);
+    }
+    festival.community(data.community);
     rides.sync(data.rides);
     sentPresenceStatus=status;
     presence.ready(roomId, profile, status);
@@ -3303,8 +3336,18 @@ async function connectRoom() {
     pollRoomEvents(generation);
   }catch(error){
     if(generation!==roomConnectionGeneration) return;
+    if(roomId) roomPost('/api/leave',{id:roomId}).catch(()=>{});
+    roomId='';
+    roomSessionKey='';
+    roomJoined=false;
+    for(const id of [...remotePlayers.keys()]) removeRemotePlayer(id);
+    updateRoomCount();
     presence.reset('offline');
-    setRoomStatus('Chưa nối được máy chủ · chạy node server.js');
+    setRoomStatus('Mất kết nối · đang thử lại…');
+    roomRetryTimer=setTimeout(()=>{
+      if(started && !roomJoined && generation===roomConnectionGeneration) void connectRoom();
+    },roomRetryDelay);
+    roomRetryDelay=Math.min(roomRetryDelay*2,15000);
     console.warn('Không vào được phòng nhiều người:',error);
   }
 }
@@ -3431,9 +3474,14 @@ function updatePlayerLabels() {
 }
 
 function disconnectRoom(beacon = false) {
+  clearTimeout(roomRetryTimer);
+  roomRetryDelay=1500;
   rides.reset();
   const leavingId=roomId;
+  const leaving={id:leavingId,sessionKey:roomSessionKey};
   activities.resetParkingConnection();
+  roomSessionKey='';
+  festival.community(null);
   roomConnectionGeneration++;
   roomPollController?.abort();
   roomPollController=null;
@@ -3447,9 +3495,9 @@ function disconnectRoom(beacon = false) {
   updateRoomCount();
   setRoomStatus('Đã rời phòng');
   if (leavingId) {
-    if (!beacon) roomPost('/api/leave', { id: leavingId }).catch(() => {});
+    if (!beacon) roomPost('/api/leave', leaving).catch(() => {});
     else {
-      const body = new Blob([JSON.stringify({ id: leavingId })], { type: 'application/json' });
+      const body = new Blob([JSON.stringify(leaving)], { type: 'application/json' });
       if (!navigator.sendBeacon?.('/api/leave', body)) fetch('/api/leave', { method: 'POST', body, keepalive: true }).catch(() => {});
     }
   }

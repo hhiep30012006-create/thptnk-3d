@@ -28,7 +28,7 @@ export function createCampusProp(kind, color = { tea: 0xc49a6c, soda: 0xb94734, 
   return prop;
 }
 
-export function createCampusActivities({ scene, camera, renderer, walker, keys, post, getPlayer, getRoom, getProfile, floor, notice, mobile, sound, outdoorOpen, setFace, openTravel, pickupClearance, resetInput, animatePlayerGait, faceHorse, collides, positionCamera, playerBox }) {
+export function createCampusActivities({ scene, camera, renderer, walker, keys, post, onCatch, getPlayer, getRoom, getProfile, floor, notice, mobile, sound, outdoorOpen, setFace, openTravel, pickupClearance, resetInput, animatePlayerGait, faceHorse, collides, positionCamera, playerBox }) {
   const prompt = document.querySelector('#campusActions');
   const action = prompt.querySelector('button');
   const secondary = document.querySelector('#campusSecondary');
@@ -1042,6 +1042,7 @@ export function createCampusActivities({ scene, camera, renderer, walker, keys, 
   }
 
   function complete(task) {
+    if (task === 'fishing') onCatch?.();
     if (progress[task]) return;
     progress[task] = true;
     if (task !== 'photo' && task !== 'chill') showEmote(getPlayer(), task === 'history' ? 2 : 1);

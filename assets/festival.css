@@ -97,6 +97,19 @@ body.at-fair > :not(#fair,#stage) {visibility:hidden!important;}
 #fair h2 {font-size:clamp(32px,4.2vw,54px);font-weight:850;line-height:1.15;letter-spacing:-1.8px;margin:5px 0 8px;}
 #fairMenu em {color:var(--red);font-family:Georgia,serif;}
 #fairMenu p,#fairHint {color:#50675f;}
+#fairCommunity:not([hidden]) {
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  margin:0 clamp(14px,3vw,30px) 16px;padding:12px 16px;border-radius:15px;
+  background:#12493f;color:#fff9e7;
+}
+#fairCommunity .fair-star {color:#ffd065;font-size:26px;}
+#fairCommunity div:first-of-type {flex:1 1 190px;}
+#fairCommunity small {display:block;color:#d7ede2;font-size:12px;margin-top:3px;}
+#fairCommunity .fair-total {flex:1 0 110px;max-width:210px;color:#ffdf8b;font-size:14px;}
+#fairCommunity progress {display:block;width:100%;height:7px;margin-top:6px;border:0;appearance:none;background:#416a5f;border-radius:6px;}
+#fairCommunity progress::-webkit-progress-bar {background:#416a5f;border-radius:6px;}
+#fairCommunity progress::-webkit-progress-value {background:#ffce64;border-radius:6px;}
+#fairCommunity progress::-moz-progress-bar {background:#ffce64;border-radius:6px;}
 #fairClose {
   position:absolute;
   top:17px;

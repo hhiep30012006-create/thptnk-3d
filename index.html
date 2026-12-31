@@ -92,6 +92,17 @@
         <p>Chọn trò bạn thích, thử sức và ghi tên lên thẻ kỷ niệm.</p>
         <button type="button" id="fairClose" aria-label="Về sân trường">×</button>
       </header>
+      <section id="fairCommunity" hidden aria-labelledby="fairCommunityTitle">
+        <span class="fair-star" aria-hidden="true">★</span>
+        <div>
+          <strong id="fairCommunityTitle"></strong>
+          <small>Mỗi lượt chơi góp thêm số sao bạn vừa giành được. Mục tiêu mới lúc 0 giờ.</small>
+        </div>
+        <div class="fair-total">
+          <b id="fairCommunityCount" aria-live="polite"></b>
+          <progress id="fairCommunityBar" aria-label="Sao chung hôm nay"></progress>
+        </div>
+      </section>
       <div id="fairGames"></div>
       <footer>
         <b id="fairCount"></b>

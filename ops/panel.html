@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nguyễn Khuyến · Hoạt động trong trường</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f5ed;color:#183e38;font:16px/1.45 system-ui,sans-serif}
+main{max-width:1020px;padding:32px 24px;margin:auto}
+nav,header,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+nav{font-size:13px;font-weight:700;letter-spacing:.04em;border-bottom:1px solid #c9d6cb;padding-bottom:16px}
+#state{color:#17654e} #state.off{color:#b44629}
+h1{font-size:clamp(27px,4vw,43px);letter-spacing:-.045em;margin:22px 0}
+h2{font-size:19px;margin:0 0 6px}
+p,small{font-size:14px;margin:6px 0;color:#506560}
+section{background:white;border:1px solid #dae0d9;border-radius:17px;padding:22px;margin-bottom:16px}
+.hero{color:#fff4df;background:#114d43;display:grid;grid-template-columns:1fr 2fr;align-items:center;gap:26px;border:0}
+.hero strong{font-size:44px;line-height:1.2;display:block}
+.hero b{color:#ffce74;font-size:19px}
+progress{width:100%;height:11px;border:0;display:block;appearance:none;background:#418074;border-radius:10px;overflow:hidden;margin-top:12px}
+progress::-webkit-progress-bar{background:#418074}
+progress::-webkit-progress-value{background:#ffce74}
+progress::-moz-progress-bar{background:#ffce74}
+.counts{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:18px 0}
+.counts div{background:#f3f6f1;border-radius:10px;font-size:13px;padding:13px}
+.counts b{display:block;font-size:26px}
+label{display:inline-block;position:relative;background:#185a4a;color:white;padding:9px 16px;border-radius:11px;font-weight:600;cursor:pointer;font-size:14px}
+input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+label:focus-within{outline:3px solid #d88229}
+#report{background:#f7f4eb;padding:14px 16px;border-radius:10px;margin:16px 0 0;overflow-wrap:anywhere}
+@media(max-width:680px){main{padding:20px 12px}section{padding:16px}.counts{grid-template-columns:repeat(2,1fr)}.hero{grid-template-columns:1fr;gap:12px}}
+</style>
+<main>
+<nav><span>THPT NGUYỄN KHUYẾN · VĨNH BẢO</span><span id="state">Đang kết nối…</span></nav>
+<header><h1>Hoạt động trong trường</h1><small id="since"></small></header>
+<section class="hero">
+<div>Đang chơi<strong id="online">–</strong></div>
+<div><div class="line"><span>★ Hội thao hôm nay</span><b id="stars">–</b></div>
+<progress id="bar" aria-label="Số sao cộng đồng"></progress></div>
+</section>
+<section>
+<h2>Strix GameOps</h2>
+<p id="sync"></p>
+<div class="counts">
+<div>Lượt vào trường<b id="visits">–</b></div>
+<div>Lượt chơi xong<b id="rounds">–</b></div>
+<div>Lượt câu được cá<b id="catches">–</b></div>
+<div>Lượt lái xe<b id="rides">–</b></div>
+<div>Lượt ngồi sau<b id="passengers">–</b></div>
+</div>
+<small>Các lượt tính từ khi máy chủ khởi động. Một người có thể vào trường nhiều lần.</small>
+</section>
+<section>
+<div class="line"><h2>Báo cáo Strix AI</h2><label>Chọn báo cáo<input type="file" id="file" accept=".json,.csv"></label></div>
+<p>Chọn tệp JSON hoặc CSV có trường severity. Trình duyệt chỉ đếm số mục theo mức độ trên máy này.</p>
+<div id="report" role="status">Chưa chọn báo cáo.</div>
+</section>
+</main>
+<script src="/panel.js"></script>
+</html>

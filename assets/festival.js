@@ -104,6 +104,18 @@ export function createFestival(env) {
   let game=null,round=null, mode='home', group, hero, restored, storageKey,records={},time=0;
   let toastUntil=0,ptr=null,firstRender=false;
   const sessionRecords=new Map();
+  function community(data) {
+    const strip=el('fairCommunity');
+    if(!strip)return;
+    strip.hidden=!data;
+    if(!data)return;
+    const {stars,goal}=data;
+    el('fairCommunityTitle').textContent=stars>=goal?'Cả trường đã đạt mục tiêu!':'Góp sao cùng cả trường';
+    el('fairCommunityCount').textContent=stars+' / '+goal+' sao';
+    const bar=el('fairCommunityBar');
+    bar.max=goal;
+    bar.value=Math.min(stars,goal);
+  }
   function read() {
     const p=profile();
     storageKey='nk-fair-v1:'+JSON.stringify([p.name,p.className,p.year]);
@@ -248,6 +260,7 @@ export function createFestival(env) {
   function play(){
     if(mode==='result')prepare(game,+modal.dataset.station);
     if(mode!=='ready'&&mode!=='pause')return;
+    if(mode==='ready')env.trackActivity?.('start',game.id);
     ui.hidden=!ui.childElementCount;
     mode='play';modal.dataset.state=mode;panel.hidden=true;
     modal.focus({preventScroll:true});firstRender=true;
@@ -272,6 +285,7 @@ export function createFestival(env) {
     sound.effect(good?'flower-pickup':'warning');
   }
   function finish(value,stars,detail,replay) {
+    env.trackActivity?.('finish',game.id,stars);
     const old=records[game.id];
     const better=!old||(game.id==='run'?value<old.best:value>old.best);
     const wasComplete=count()>=3;
@@ -343,7 +357,7 @@ export function createFestival(env) {
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
   return {
-    open, enter, paint, leave,
+    open, enter, paint, leave, community,
     init(){
       buildCountry(scene);
       const sign=festivalSign(scene);
@@ -351,6 +365,7 @@ export function createFestival(env) {
       return sign;
     },
     get active(){return modal.open;},
+    get activeGame(){return round && (mode==='play'||mode==='pause') ? game.id : null;},
     get playing(){return Boolean(round);}
   };
 }

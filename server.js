@@ -8,11 +8,17 @@ const path = require('node:path');
 const os = require('node:os');
 const guestbook = require('./guestbook-store');
 const { randomUUID } = require('node:crypto');
+const { createGameOps } = require('./gameops.cjs');
+const gameOps = createGameOps();
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 3000);
 const SERVER_STARTED_AT = Date.now();
 const clients = new Map();
+const board = require('./ops/board.cjs').startBoard(Number(process.env.GAMEOPS_LOCAL_PORT),()=>({
+  ...gameOps.summary(), online:[...clients.values()].filter(c=>c.joined).length,
+  since:SERVER_STARTED_AT, community:gameOps.snapshot('nguyen-khuyen')
+}));
 const classroomBoards = new Map();
 const PRACTICE_BOARD = 'practice-c1';
 const CHALK_COLORS = new Set(['#fff5dc', '#c6e8f9', '#ffd4db']);
@@ -56,14 +62,7 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
-function setCors(response) {
-  response.setHeader('Access-Control-Allow-Origin', '*');
-  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  response.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-}
-
 function sendJson(response, status, value) {
-  setCors(response);
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   response.end(JSON.stringify(value));
 }
@@ -437,13 +436,13 @@ async function readJson(request) {
 
 function getClient(body) {
   const id = typeof body?.id === 'string' ? body.id : '';
-  return clients.get(id) || null;
+  const client = clients.get(id);
+  return client && client.sessionKey === body.sessionKey ? client : null;
 }
 
 async function handleApi(request, response, url) {
   await ridesReady;
   if (request.method === 'OPTIONS') {
-    setCors(response);
     response.writeHead(204);
     response.end();
     return;
@@ -463,7 +462,7 @@ async function handleApi(request, response, url) {
     const room = String(url.searchParams.get('room') || 'nguyen-khuyen').slice(0, 40);
     const id = randomUUID();
     const client = {
-      id, room, response: null, joined: false, profile: null,
+      id, sessionKey: randomUUID(), room, response: null, joined: false, profile: null,
       position: { x: 0, y: 0, z: 0, yaw: 0 },
       lastSeen: Date.now(), lastChat: 0, lastAction: 0,
       pendingEvents: [], pollResponse: null, pollTimer: null, pollFlushTimer: null
@@ -476,6 +475,8 @@ async function handleApi(request, response, url) {
       .map(playerSnapshot);
     sendJson(response, 200, {
       id,
+      sessionKey: client.sessionKey,
+      community: gameOps.snapshot(room),
       players,
       rides: rides.snapshot(room),
       messages: (recentMessagesByRoom.get(room) || []).slice(-30),
@@ -493,12 +494,11 @@ async function handleApi(request, response, url) {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       'Connection': 'keep-alive',
-      'X-Accel-Buffering': 'no',
-      'Access-Control-Allow-Origin': '*'
+      'X-Accel-Buffering': 'no'
     });
     response.write('retry: 2500\n\n');
     const client = {
-      id, room, response, joined: false, profile: null,
+      id, sessionKey: randomUUID(), room, response, joined: false, profile: null,
       position: { x: 0, y: 0, z: 0, yaw: 0 },
       lastSeen: Date.now(), lastChat: 0, lastAction: 0,
       pendingEvents: [], pollResponse: null, pollTimer: null, pollFlushTimer: null
@@ -511,6 +511,8 @@ async function handleApi(request, response, url) {
       .map(playerSnapshot);
     sendEvent(client, 'hello', {
       id,
+      sessionKey: client.sessionKey,
+      community: gameOps.snapshot(room),
       players,
       rides: rides.snapshot(room),
       messages: (recentMessagesByRoom.get(room) || []).slice(-30),
@@ -536,6 +538,15 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  if (url.pathname === '/api/activity') {
+    const client = getClient(body);
+    if (!client?.joined) return sendJson(response,403,{error:'Hãy vào trường trước.'});
+    if (!gameOps.activity(client,body)) return sendJson(response,409,{error:'Lượt chơi không hợp lệ.'});
+    if (body.kind === 'finish' && body.stars > 0)
+      broadcast(client.room,'community',gameOps.snapshot(client.room));
+    return sendJson(response,200,{ok:true});
+  }
+
   if (url.pathname === '/api/tug') {
     const client = getClient(body);
     if (!client?.joined) return sendJson(response,403,{error:'Hãy vào trường trước.'});
@@ -546,7 +557,10 @@ async function handleApi(request, response, url) {
   if (url.pathname === '/api/ride') {
     const client = getClient(body);
     if (!client?.joined) return sendJson(response, 403, { error: 'Hãy vào trường trước.' });
-    return rides.handle(client, body, response);
+    rides.handle(client, body, response);
+    if (response.statusCode===200 && (body.action==='take' || body.action==='passenger'))
+      gameOps.ride(client.ride,body.action==='passenger');
+    return;
   }
 
   if (url.pathname === '/api/parking/seat') {
@@ -613,6 +627,7 @@ async function handleApi(request, response, url) {
       client.position = cleanPosition(body.position);
       client.presence = validPresence.has(body.status) ? body.status : 'active';
       client.joined = true;
+      gameOps.visit();
       client.lastSeen = Date.now();
       broadcast(client.room, 'player-joined', playerSnapshot(client), client.id);
     }
@@ -812,8 +827,16 @@ function serveStatic(request, response, pathname) {
 }
 
 const server = http.createServer(async (request, response) => {
-  const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
+  response.setHeader('X-Content-Type-Options','nosniff');
+  response.setHeader('Referrer-Policy','same-origin');
+  let url;
+  try { url = new URL(request.url, 'http://localhost'); }
+  catch { return sendJson(response,400,{error:'Đường dẫn không hợp lệ.'}); }
   if (url.pathname === '/events' || url.pathname.startsWith('/api/')) {
+    if (request.headers['sec-fetch-site'] === 'cross-site')
+      return sendJson(response,403,{error:'Hãy mở game trên trang chính thức.'});
+    if (request.method==='POST' && !/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || ''))
+      return sendJson(response,415,{error:'Yêu cầu dữ liệu JSON.'});
     await handleApi(request, response, url);
     return;
   }
@@ -823,7 +846,13 @@ const server = http.createServer(async (request, response) => {
   serveStatic(request, response, url.pathname);
 });
 
+let communityDay = gameOps.snapshot('').day;
 const heartbeat = setInterval(() => {
+  const today = gameOps.snapshot('').day;
+  if (communityDay !== today) {
+    communityDay=today;
+    for (const room of clientsByRoom.keys()) broadcast(room,'community',gameOps.snapshot(room));
+  }
   const now = Date.now();
   for (const client of clients.values()) {
     if (client.classroomEdit && now - client.classroomEdit.touched > BOARD_DRAFT_IDLE_MS) releaseBoardEdit(client);
@@ -839,10 +868,13 @@ const heartbeat = setInterval(() => {
 const chatBatchFlush = setInterval(flushChatBatches, CHAT_BATCH_INTERVAL_MS);
 
 server.on('close', () => {
+  board?.close();
+  void gameOps.close();
   clearInterval(heartbeat);
   clearInterval(chatBatchFlush);
 });
 server.listen(PORT, '0.0.0.0', () => {
+  console.log(gameOps.summary().mode === 'strix' ? '[GameOps] Đã cấu hình Strix.' : '[GameOps] Thống kê nội bộ.');
   const port = server.address().port;
   console.log(`Tham quan trường + chat đang chạy tại http://127.0.0.1:${port}/`);
   console.log('Các thiết bị cùng Wi-Fi có thể mở một trong các địa chỉ LAN sau:');

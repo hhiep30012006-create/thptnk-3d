@@ -1,4 +1,7 @@
 node_modules/
+.env
+.env.*
+strix_runs/
 /assets/Nguyenkhuyen1989.glb
 /assets/Nguyenkhuyen1999.glb
 /assets/Minh-Cung-Nhau-Dong-Bang-Thuy-Chi.mp3
